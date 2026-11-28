@@ -115,7 +115,8 @@ export async function makeQuote(input: Record<string, unknown>, d: Deps): Promis
   const now = d.now();
   if (shock !== null && BigInt(shock.until) > now) {
     if (Number(duration) <= 3600) {
-      throw new Upstream("...paused...");
+      const reopen = new Date(shock.until * 1000).toISOString();
+      throw new Upstream(`${pos.asset} short duration cover paused until ${reopen}`);
     }
     sigma *= shock.factor;
   }

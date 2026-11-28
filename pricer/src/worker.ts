@@ -4,6 +4,7 @@ import { pay, prepareInvoke, prepareTrust, read, Rejected, submit, invokeAs, typ
 import { BadRequest, makeQuote, parseUnits, randomNonce, Upstream, type Position, type Shock, type VolTable } from "./service.ts";
 import { runKeeper, type KeptProtection } from "./keeper.ts";
 import { recentCloses, realizedVol, depthUsd } from "./market.ts";
+import { readDepth, readShock, writeDepth, writeShock } from "./risk.ts";
 
 export interface KV {
   get(key: string): Promise<string | null>;
@@ -190,33 +191,8 @@ async function route(req: Request, env: Env): Promise<Response> {
         xdr.ScVal.scvSymbol(asset),
         xdr.ScVal.scvU32(dir === "long" ? 0 : 1)
       ])) as bigint,
-      depth: async (asset) => {
-        const raw = await env.KV.get(`depth: ${asset}`);
-        if (raw === null) {
-          return null;
-        }
-        const value = Number(raw);
-        if (!Number.isFinite(raw) || value < 0) {
-          throw new Error(`Invalide depth for ${asset}`);
-        }
-        return value;
-      },
-      shock: async (asset) => {
-        const raw = await env.KV.get(`shock: ${asset}`);
-        if (raw === null) {
-          return null
-        }
-        const value: unknown = JSON.parse(raw);
-        if (typeof value !== "object" || value === null
-          || !("factor" in value) || !("until" in value)
-          || typeof value.factor !== "number"
-          || !Number.isFinite(value.factor) || value.factor <= 0
-          || typeof value.until !== "number" || !Number.isSafeInteger(value.until)
-        ) {
-          throw new Error(`Invalid shock for ${asset}`);
-        }
-        return value as Shock;
-      },
+      depth: async (asset) => readDepth(env.KV, asset),
+      shock: async (asset) => readShock(env.KV, asset),
     });
     const args = [xdr.ScVal.fromXDR(q.xdr, "base64"), nativeToScVal(Buffer.from(q.signature, "hex"))];
     const shown = { quote: q.quote, breakdown: q.breakdown, signature: q.signature };
@@ -473,47 +449,34 @@ export async function watchShock(env: Env): Promise<void> {
 
   for (const asset of assets) {
     try {
-      // 1. Read the 1-hour volatility bucket
       const bucket = tables[asset]?.buckets["3600"];
-
       if (!bucket) {
         throw new Error(`Missing volatility bucket for ${asset}`);
       }
 
       const threshold = 2 * Math.max(bucket.down, bucket.up);
-
       if (!Number.isFinite(threshold) || threshold <= 0) {
         throw new Error(`Invalid volatility threshold for ${asset}`);
       }
 
-      // 2. Get 61 closes = 60 one-minute returns
       const closes = await recentCloses(asset, 60, 60);
-
       if (closes.length !== 61) {
         throw new Error(`Not enough price data for ${asset}`);
       }
 
-      // 3. Calculate annualized realized volatility
       const sigma = realizedVol(closes, 60);
-
       if (!Number.isFinite(sigma)) {
         throw new Error(`Invalid realized volatility for ${asset}`);
       }
 
-      // 4. Detect volatility shock
       if (sigma > threshold) {
         const now = Math.floor(Date.now() / 1000);
-
         const shock = {
           factor: 2,
           until: now + 900
         };
 
-        await env.KV.put(
-          `shock:${asset}`,
-          JSON.stringify(shock),
-          { expirationTtl: 900 }
-        );
+        await writeShock(env.KV, asset, shock);
 
         console.warn(
           `[shock] ${asset}: sigma=${sigma}, threshold=${threshold}`
@@ -534,12 +497,7 @@ export async function refreshDepth(env: Env): Promise<void> {
   for (const asset of assets) {
     try {
       const depth = await depthUsd(asset);
-
-      if (!Number.isFinite(depth) || depth < 0) {
-        throw new Error(`Invalid market depth for ${asset}`);
-      }
-
-      await env.KV.put(`depth:${asset}`, String(depth));
+      await writeDepth(env.KV, asset, depth);
 
       console.log(`[depth] ${asset}: ${depth} USD`);
     } catch (error) {
