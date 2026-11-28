@@ -1,4 +1,4 @@
-import type { Shock } from "./service.ts";
+import type { Shock, VolTable } from "./service.ts";
 import type { KV } from "./worker.ts";
 
 export function depthKey(asset: string): string {
@@ -57,4 +57,43 @@ export async function readShock(kv: KV, asset: string): Promise<Shock | null> {
         factor: shock.factor,
         until: shock.until
     };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function ValidSigma(value: unknown): value is number {
+    return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 3;
+}
+
+export async function readVolTables(kv: KV, bundle: Record<string, VolTable>): Promise<Record<string, VolTable>> {
+    const raw = await kv.get("vol-tables");
+    if (raw === null) {
+        return bundle;
+    }
+    try {
+        const tables: unknown = JSON.parse(raw)
+        if (!isRecord(tables)) {
+            return bundle;
+        }
+        for (const asset of Object.keys(bundle)) {
+            const table = tables[asset];
+            if (!isRecord(table) || !isRecord(table.buckets)) {
+                return bundle;
+            }
+            if (Object.keys(table.buckets).length !== Object.keys(bundle[asset].buckets).length) {
+                return bundle;
+            }
+            for (const duration of Object.keys(bundle[asset].buckets)) {
+                const buckets = table.buckets[duration];
+                if (!isRecord(buckets) || !ValidSigma(buckets.up) || !ValidSigma(buckets.down)) {
+                    return bundle;
+                }
+            }
+        }
+        return tables as Record<string, VolTable>;
+    } catch {
+        return bundle;
+    }
 }

@@ -4,7 +4,7 @@ import { pay, prepareInvoke, prepareTrust, read, Rejected, submit, invokeAs, typ
 import { BadRequest, makeQuote, parseUnits, randomNonce, Upstream, type Position, type Shock, type VolTable } from "./service.ts";
 import { runKeeper, type KeptProtection } from "./keeper.ts";
 import { recentCloses, realizedVol, depthUsd } from "./market.ts";
-import { readDepth, readShock, writeDepth, writeShock } from "./risk.ts";
+import { readDepth, readShock, readVolTables, writeDepth, writeShock } from "./risk.ts";
 
 export interface KV {
   get(key: string): Promise<string | null>;
@@ -182,7 +182,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       secret: env.PRICER_SECRET,
       vault: env.VAULT_ID,
       perpdex: env.PERPDEX_ID,
-      volTables,
+      volTables: await readVolTables(env.KV, volTables),
       now: () => BigInt(Math.floor(Date.now() / 1000)),
       nonce: randomNonce,
       position: async (id) => (await read(n, env.PERPDEX_ID, "get_position", [positionId(id)])) as Position,
