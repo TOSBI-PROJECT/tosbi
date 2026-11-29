@@ -423,14 +423,15 @@ export async function keep(env: Env): Promise<void> {
         method,
         [nativeToScVal(BigInt(id), { type: "u64" })]
       );
+      return receipt;
+    },
 
-      if (receipt.status !== "SUCCESS") {
-        throw new Error(
-          `${method} #${id}: ${receipt.status}`
-        );
-      }
+    record: async (row) => {
+        console.info("[keeper:call]", row);
+    },
 
-      return receipt.hash;
+    recordRun: async (row) => {
+        console.info("[keeper:run]", row);
     },
 
     log: (msg) => console.error(`[keeper] ${msg}`)

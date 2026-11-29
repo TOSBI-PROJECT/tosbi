@@ -103,6 +103,8 @@ export async function prepareTrust(n: Net, source: string, asset: Asset): Promis
 export interface Receipt {
   hash: string;
   status: string;
+  ledger?: number;
+  createdAt?: number;
   result?: unknown;
 }
 
@@ -111,8 +113,13 @@ export async function submit(n: Net, signedXdr: string): Promise<Receipt> {
   const sent = await s.sendTransaction(TransactionBuilder.fromXDR(signedXdr, n.passphrase));
   if (sent.status !== "PENDING" && sent.status !== "DUPLICATE") return { hash: sent.hash, status: sent.status };
   const got = await s.pollTransaction(sent.hash, { attempts: 20 });
-  if (got.status !== rpc.Api.GetTransactionStatus.SUCCESS) return { hash: sent.hash, status: got.status };
-  return { hash: sent.hash, status: got.status, result: got.returnValue ? scValToNative(got.returnValue) : undefined };
+  if (got.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
+    return { hash: sent.hash, status: got.status };
+  }
+  if (got.status === rpc.Api.GetTransactionStatus.FAILED) {
+    return { hash: sent.hash, status: got.status, ledger: got.ledger, createdAt: got.createdAt };
+  }
+  return { hash: sent.hash, status: got.status, ledger: got.ledger, createdAt: got.createdAt, result: got.returnValue ? scValToNative(got.returnValue) : undefined };
 }
 
 export async function pay(n: Net, secret: string, asset: Asset, to: string, amount: string): Promise<Receipt> {
