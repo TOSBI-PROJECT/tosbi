@@ -5,6 +5,7 @@ import { BadRequest, makeQuote, parseUnits, randomNonce, Upstream, type Position
 import { runKeeper, type KeptProtection } from "./keeper.ts";
 import { recentCloses, realizedVol, depthUsd } from "./market.ts";
 import { readDepth, readShock, readVolTables, writeDepth, writeShock } from "./risk.ts";
+import { insertCall, insertRun, listCalls, listRuns, parseLimit, type DB } from "./keeper-log.ts";
 
 export interface KV {
   get(key: string): Promise<string | null>;
@@ -22,6 +23,7 @@ interface Env {
   KV: KV;
   PERPDEX_ID: string;
   KEEPER_SECRET: string;
+  DB: DB;
 }
 
 // Binance blocks Cloudflare egress, so it is the last resort.
@@ -89,10 +91,36 @@ async function getExposure(n: Net, vaultId: string, asset: string, direction: 0 
 }
 
 async function route(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname;
+
+  if (path === "/api/keeper/runs" || path === "/api/keeper/calls") {
+    if (req.method !== "GET") {
+      return new Response(
+        JSON.stringify({error: "Method not allowed"}),
+        {
+          status: 405,
+          headers: {
+            "content-type": "application/json",
+            "Allow": "GET"
+          }
+        }
+      );
+    }
+    const limit = parseLimit(url.searchParams.get("limit"));
+    try {
+      if (path === "/api/keeper/runs") {
+        return json(await listRuns(env.DB, limit));
+      }
+      return json(await listCalls(env.DB, limit));
+    } catch {
+      return json({ error: "Keeper log unavailable" }, 500);
+    }
+  }
+
   const n: Net = { rpcUrl: env.RPC_URL, passphrase: env.NETWORK_PASSPHRASE };
   const asset = new Asset(env.ASSET_CODE, env.ASSET_ISSUER);
   const token = asset.contractId(env.NETWORK_PASSPHRASE);
-  const path = new URL(req.url).pathname;
 
   let body: Record<string, unknown> = {};
   if (req.method === "POST") {
@@ -426,13 +454,9 @@ export async function keep(env: Env): Promise<void> {
       return receipt;
     },
 
-    record: async (row) => {
-        console.info("[keeper:call]", row);
-    },
+    record: (row) => insertCall(env.DB, row),
 
-    recordRun: async (row) => {
-        console.info("[keeper:run]", row);
-    },
+    recordRun: (row) => insertRun(env.DB, row),
 
     log: (msg) => console.error(`[keeper] ${msg}`)
   });
