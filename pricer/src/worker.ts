@@ -338,7 +338,6 @@ async function route(req: Request, env: Env): Promise<Response> {
 
     const call: Record<string, () => [string, xdr.ScVal[]]> = {
       deposit: () => ["deposit_capital", [addr(source), i128(body.amount)]],
-      release: () => ["release", [addr(source), u64(body.id)]],
       withdraw_request: () => ["withdraw_request", [i128(body.amount)]],
       withdraw_execute: () => ["withdraw_execute", []],
       pause: () => ["pause", [addr(source)]],
