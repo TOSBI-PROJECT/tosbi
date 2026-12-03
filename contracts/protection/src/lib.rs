@@ -53,6 +53,12 @@ pub enum Error {
     OracleStale = 26,
     Timelocked = 27,
     NoChange = 28,
+    PositionUnavailable = 29,
+    PositionNotOpen = 30,
+    PositionOwnerMismatch = 31,
+    PositionAssetMismatch = 32,
+    PositionDirectionMismatch = 33,
+    PositionSizeInsufficient = 34,
 }
 
 #[contractclient(name = "PerpdexClient")]
@@ -732,15 +738,22 @@ fn check_position(env: &Env, quote: &Quote, params: &Params) -> Result<(), Error
     }
 
     let position =
-        position::get(env, &quote.perpdex, &quote.position_id).ok_or(Error::PositionMismatch)?;
+        position::get(env, &quote.perpdex, &quote.position_id).ok_or(Error::PositionUnavailable)?;
 
-    if position.status != PositionStatus::Open
-        || position.owner != quote.trader
-        || position.asset != quote.asset
-        || position.direction != quote.direction
-        || position.size < quote.qty
-    {
-        return Err(Error::PositionMismatch);
+    if position.status != PositionStatus::Open {
+        return Err(Error::PositionNotOpen);
+    }
+    if position.owner != quote.trader {
+        return Err(Error::PositionOwnerMismatch);
+    }
+    if position.asset != quote.asset {
+        return Err(Error::PositionAssetMismatch);
+    }
+    if position.direction != quote.direction {
+        return Err(Error::PositionDirectionMismatch);
+    }
+    if position.size < quote.qty {
+        return Err(Error::PositionSizeInsufficient);
     }
 
     if (position.mark_price - quote.p_start).abs() * BPS

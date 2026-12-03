@@ -570,7 +570,13 @@
       OracleStale: "The oracle price is outdated. Settlement cannot proceed yet.",
       Timelocked: "This governance action is still in its waiting period.",
       NoChange: "There is no pending governance change.",
-      AuthRequired: "This action requires authorization from another account."
+      AuthRequired: "This action requires authorization from another account.",
+      PositionUnavailable: "Unable to retrieve the position. Please try again.",
+      PositionNotOpen: "This position is no longer open.",
+      PositionOwnerMismatch: "This position does not belong to your wallet.",
+      PositionAssetMismatch: "The position asset does not match the protection request.",
+      PositionDirectionMismatch: "The position direction does not match the protection request.",
+      PositionSizeInsufficient: "The position size is too small for the requested protection.",
     };
 
     let me = null, data = null, current = null, timer = null;

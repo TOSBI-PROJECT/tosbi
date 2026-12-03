@@ -47,6 +47,12 @@ export const ERRORS: string[] = [
   "OracleStale",
   "Timelocked",
   "NoChange",
+  "PositionUnavailable",
+  "PositionNotOpen",
+  "PositionOwnerMismatch",
+  "PositionAssetMismatch",
+  "PositionDirectionMismatch",
+  "PositionSizeInsufficient",
 ];
 
 export class Rejected extends Error {
