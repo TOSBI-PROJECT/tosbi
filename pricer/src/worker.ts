@@ -1,6 +1,6 @@
 import { Address, Asset, nativeToScVal, StrKey, xdr } from "@stellar/stellar-sdk";
 import volTables from "../vol-bundle.json" with { type: "json" };
-import { pay, prepareInvoke, prepareTrust, read, Rejected, submit, invokeAs, type Net } from "./chain.ts";
+import { pay, prepareInvoke, prepareTrust, read, Rejected, submit, invokeAs, type Net, readSettledEvents } from "./chain.ts";
 import { BadRequest, makeQuote, parseUnits, randomNonce, Upstream, type Position, type Shock, type VolTable } from "./service.ts";
 import { runKeeper, type KeptProtection } from "./keeper.ts";
 import { recentCloses, realizedVol, depthUsd } from "./market.ts";
@@ -203,6 +203,10 @@ async function route(req: Request, env: Env): Promise<Response> {
         "content-type": "application/json"
       }
     });
+  }
+
+  if (req.method === "GET" && path === "/api/settled-events") {
+    return json(await readSettledEvents(n, env.VAULT_ID));
   }
 
   if (path === "/api/quote") {

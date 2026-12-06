@@ -80,6 +80,56 @@ export async function read(n: Net, contract: string, method: string, args: xdr.S
   return sim.result ? scValToNative(sim.result.retval) : undefined;
 }
 
+export interface SettledEvent {
+  protection_id: bigint;
+  early: boolean;
+  degraded: boolean;
+  txHash: string;
+}
+
+export async function readSettledEvents(n: Net, vault: string): Promise<SettledEvent[]> {
+  const s = server(n);
+  const health = await s.getHealth();
+  const oldest = health.oldestLedger;
+  const topic = xdr.ScVal.scvSymbol("settled").toXDR("base64");
+  const filters: rpc.Api.EventFilter[] = [
+    {
+      type: "contract",
+      contractIds: [vault],
+      topics: [[topic, "*"]]
+    }
+  ]
+  let result = await s.getEvents({
+    startLedger: oldest,
+    filters
+  });
+  const events: SettledEvent[] = [];
+  while (result.events.length > 0) {
+    for (const event of result.events) {
+      const protectionId = scValToNative(event.topic[1]);
+      const value = scValToNative(event.value);
+      if (typeof protectionId !== "bigint" || !value || typeof value.early !== "boolean" || typeof value.degraded !== "boolean" || typeof event.txHash !== "string") {
+        continue
+      }
+      events.push({
+        protection_id: protectionId,
+        early: value.early,
+        degraded: value.degraded,
+        txHash: event.txHash
+      })
+    }
+    const preCursor = result.cursor;
+    result = await s.getEvents({
+      cursor: preCursor,
+      filters
+    });
+    if (result.events.length > 0 && result.cursor === preCursor) {
+      throw new Error("Event pagination cursor did not advance");
+    }
+  }
+  return events;
+}
+
 function authAddress(entry: xdr.SorobanAuthorizationEntry, source: string): string {
   const c = entry.credentials;
   const creds =

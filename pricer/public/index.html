@@ -499,6 +499,9 @@
         <div id="mine">
           <p class="muted">No protections yet.</p>
         </div>
+        <p id="keeper-status" class="muted">
+          Keeper status unavailable.
+        </p>
       </section>
 
       <section aria-labelledby="admin-h">
@@ -733,6 +736,7 @@
       }
       await renderPositions();
       await renderMine();
+      await renderKeeper();
     }
 
     async function renderPositions() {
@@ -887,6 +891,21 @@
         console.warn("Protection refresh failed:", error);
         return;
       }
+      let settledEvents = [];
+      let keeperCalls = [];
+      const settled = protections.some(p => Number(p.status) === 1);
+      if (settled) {
+        try {
+          settledEvents = await api("/api/settled-events");
+        } catch (error) {
+          console.warn("Settlement events refresh failed: ", error);
+        }
+        try {
+          keeperCalls = await api("/api/keeper/calls");
+        } catch (error) {
+          console.warn("Keeper calls refresh failed: ", error);
+        }
+      }
       if (wallet !== me || vault !== data?.vault) return;
       const now = Math.floor(Date.now() / 1000);
       const snapshot = JSON.stringify({
@@ -894,6 +913,8 @@
         vault,
         ids,
         protections,
+        settledEvents,
+        keeperCalls,
         statuses: protections.map((p) =>
           Number(p.status) === 1
             ? "Settled"
@@ -926,6 +947,10 @@
         "Expires",
         "Settlement price",
         "Payout",
+        "Early",
+        "Degraded",
+        "Latency",
+        "Transaction",
         "Action"
       ]) {
         const th = document.createElement("th");
@@ -938,6 +963,16 @@
         const id = ids[i];
         const p = protections[i];
         const settled = Number(p.status) === 1;
+        const settlement = settledEvents.find(event => String(event.protection_id) === String(id));
+        const early = !settled
+          ? "-"
+          : settlement ? (settlement.early ? "Yes" : "No") : "Unavailable";
+        const degraded = !settled
+          ? "-"
+          : settlement ? (settlement.degraded ? "Yes" : "No") : "Unavailable";
+        const keeperCall = keeperCalls.find(call => String (call.protection_id) === String(id) && call.outcome === "settled");
+        const latency = keeperCall?.latency_s;
+        const txHash = keeperCall?.tx_hash;
         const expiresAt = Number(p.t_expire);
         const activeAt = Number(p.t_active);
         const status = settled
@@ -953,13 +988,29 @@
           status,
           new Date(expiresAt * 1000).toLocaleString(),
           settled ? `$${price(p.settle_price)}` : "—",
-          settled ? `${fmt(p.payout)} USDC` : "—"
+          settled ? `${fmt(p.payout)} USDC` : "—",
+          early,
+          degraded,
+          settled && latency !== null && latency !== undefined ? `${latency}s` : "-"
         ];
         for (const value of values) {
           const td = document.createElement("td");
           td.textContent = value;
           tr.append(td);
         }
+        const txCell = document.createElement("td");
+        if (settled && txHash && /^[a-fA-F0-9]{64}$/.test(txHash)) {
+          const link = document.createElement("a");
+          link.href = `https://stellar.expert/explorer/testnet/tx/${txHash}`;
+          link.textContent = "View transaction";
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+
+          txCell.append(link);
+        } else {
+          txCell.textContent = "—";
+        }
+        tr.append(txCell);
         const actionCell = document.createElement("td");
         if (!settled) {
           const canSettle = now >= expiresAt;
@@ -1030,6 +1081,34 @@
         log("ok", `Protection #${r.result} is live`);
         await renderMine();
       });
+    }
+
+    async function renderKeeper() {
+      const container = $("keeper-status");
+
+      let keeperRuns = [];
+      let keeperCalls = null;
+      try {
+        keeperRuns = await api("/api/keeper/runs");
+      } catch (error) {
+        console.warn("Keeper runs refresh failed:", error);
+      }
+      try {
+        keeperCalls = await api("/api/keeper/calls");
+      } catch (error) {
+        console.warn("Keeper calls refresh failed:", error);
+      }
+
+      const lastRun = keeperRuns[0];
+      const lastRunTime = lastRun ? new Date(lastRun.started_at * 1000).toLocaleString() : "Unavailable";
+      const recent = keeperCalls?.filter(call => call.outcome === "settled").slice(0, 5);
+      const text = keeperCalls === null
+        ? "Unavailable"
+        : recent.length > 0
+          ? recent.map(call => `#${call.protection_id}`).join(", ")
+          : "None";
+
+      container.textContent = `Keeper: Last run ${lastRunTime} · Recent settlements: ${text}`;
     }
 
     async function quote(body) {
