@@ -24,17 +24,25 @@ export interface RunRow {
     skipped: number;
 }
 export interface KeeperDeps {
-  now: () => number;
-  nextId: () => Promise<number>;
-  cursor: { get: () => Promise<number>; set: (id: number) => Promise<void> };  // first id that may still be active
-  protection: (id: number) => Promise<KeptProtection | undefined>;
-  position: (perpdex: string, id: Uint8Array) => Promise<{ status: number; size: bigint } | undefined>;
-  call: (method: "settle" | "settle_early", id: number) => Promise<Receipt>;
-  log: (msg: string) => void;
-  record: (row: CallRow) => Promise<void>;
-  recordRun: (row: RunRow) => Promise<void>
+    now: () => number;
+    nextId: () => Promise<number>;
+    cursor: { get: () => Promise<number>; set: (id: number) => Promise<void> };  // first id that may still be active
+    protection: (id: number) => Promise<KeptProtection | undefined>;
+    position: (perpdex: string, id: Uint8Array) => Promise<{ status: number; size: bigint } | undefined>;
+    call: (method: "settle" | "settle_early", id: number) => Promise<Receipt>;
+    log: (msg: string) => void;
+    record: (row: CallRow) => Promise<void>;
+    recordRun: (row: RunRow) => Promise<void>;
+    scanCursor?: {
+        get: () => Promise<number>;
+        set: (id: number) => Promise<void>;
+    };
 }
-export async function runKeeper(d: KeeperDeps): Promise<void> {
+export interface KeeperLimits {
+    maxProtections: number;
+    maxSettlements: number;
+}
+export async function runKeeper(d: KeeperDeps, limits?: KeeperLimits): Promise<void> {
     const startedAt = d.now();
     let settled = 0;
     let failed = 0;
@@ -42,7 +50,24 @@ export async function runKeeper(d: KeeperDeps): Promise<void> {
     const startCursor = await d.cursor.get();
     const nextId = await d.nextId();
     let newCursor = startCursor;
-    for (let i = startCursor; i < nextId; i ++) {
+    const savedScanCursor = limits && d.scanCursor ? await d.scanCursor.get() : startCursor;
+    const scanStart = savedScanCursor >= startCursor && savedScanCursor < nextId
+        ? savedScanCursor
+        : startCursor;
+    let nextScanCursor = scanStart;
+    const maxProtections = limits?.maxProtections ?? Number.POSITIVE_INFINITY;
+    const maxSettlements = limits?.maxSettlements ?? Number.POSITIVE_INFINITY;
+    let scanned = 0;
+    let settlementAttempts = 0;
+    for (
+        let i = scanStart;
+        i < nextId &&
+        scanned < maxProtections &&
+        settlementAttempts < maxSettlements;
+        i++
+    ) {
+        scanned++;
+        nextScanCursor = i + 1;
         try {
             const protection = await d.protection(i);
             if (!protection || protection.status !== 0) {
@@ -65,6 +90,7 @@ export async function runKeeper(d: KeeperDeps): Promise<void> {
             if (method === null) {
                 continue;
             }
+            settlementAttempts++;
             const row: CallRow = {
                 run_started_at: startedAt,
                 protection_id: i,
@@ -87,10 +113,10 @@ export async function runKeeper(d: KeeperDeps): Promise<void> {
                     row.outcome = "settled";
                     row.payout = typeof receipt.result === "bigint" ? receipt.result : null;
                     if (row.method === "settle" && receipt.createdAt !== undefined) {
-                        row.latency_s = receipt.createdAt - row.t_expire;   
+                        row.latency_s = receipt.createdAt - row.t_expire;
                     }
                 } else {
-                    row.error = receipt.status.slice(0, 400);  
+                    row.error = receipt.status.slice(0, 400);
                 }
             } catch (error) {
                 const message = error instanceof Error
@@ -105,13 +131,13 @@ export async function runKeeper(d: KeeperDeps): Promise<void> {
             }
             switch (row.outcome) {
                 case "settled":
-                    settled ++;
+                    settled++;
                     break;
                 case "failed":
-                    failed ++;
+                    failed++;
                     break;
                 case "skipped":
-                    skipped ++;
+                    skipped++;
                     break;
             }
             try {
@@ -123,12 +149,21 @@ export async function runKeeper(d: KeeperDeps): Promise<void> {
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             d.log(`#${i} failed: ${message}`);
-            failed ++;
+            failed++;
         }
     }
     if (newCursor !== startCursor) {
         await d.cursor.set(newCursor);
     }
+    if (limits && d.scanCursor) {
+    const resumeAt = nextScanCursor >= nextId
+        ? newCursor
+        : Math.max(newCursor, nextScanCursor);
+
+    if (resumeAt !== savedScanCursor) {
+        await d.scanCursor.set(resumeAt);
+    }
+}
     const runRow: RunRow = {
         started_at: startedAt,
         finished_at: d.now(),

@@ -16,10 +16,15 @@ function harness(prots: (KeptProtection | undefined)[], positions: Record<number
   const rows: CallRow[] = [];
   const runs: RunRow[] = [];
   let cursor = 0;
+  let scanCursor = 0;
   const d: KeeperDeps = {
     now: () => 1_500,
     nextId: async () => prots.length,
     cursor: { get: async () => cursor, set: async (n) => void (cursor = n) },
+    scanCursor: {
+      get: async () => scanCursor,
+      set: async (n) => void (scanCursor = n),
+    },
     protection: async (id) => prots[id],
     position: async (_dex, pid) => positions[pid[31]] ?? { status: 0, size: 100n },
     call: async (method, id) => {
@@ -29,7 +34,7 @@ function harness(prots: (KeptProtection | undefined)[], positions: Record<number
     },
     record: async (row) => void rows.push(row),
     recordRun: async (row) => void runs.push(row),
-    log: () => {},
+    log: () => { },
   };
   return { d, calls, rows, runs, cursor: () => cursor };
 }
@@ -214,4 +219,133 @@ test("S-X5: recorded error text is cut to 400 characters", async () => {
   await runKeeper(h.d);
   assert.equal(h.rows.length, 1);
   assert.equal(h.rows[0].error?.length, 400);
+});
+
+test("D-4: keeper stops at the scan limit and resumes at the first unhandled id", async () => {
+  const h = harness(
+    Array.from({ length: 15 }, () => prot({ status: 1 }))
+  );
+
+  const scanned: number[] = [];
+
+  h.d.protection = async (id) => {
+    scanned.push(id);
+    return prot({ status: 1 });
+  };
+
+  await runKeeper(h.d, {
+    maxProtections: 10,
+    maxSettlements: 1,
+  });
+
+  assert.equal(scanned.length, 10);
+  assert.equal(h.cursor(), 10);
+
+  await runKeeper(h.d, {
+    maxProtections: 10,
+    maxSettlements: 1,
+  });
+
+  assert.deepEqual(
+    scanned,
+    Array.from({ length: 15 }, (_, i) => i)
+  );
+
+  assert.equal(h.cursor(), 15);
+});
+
+test("D-4: an active protection does not starve later ids", async () => {
+  const h = harness(
+    Array.from({ length: 12 }, () => prot())
+  );
+
+  const scanned: number[] = [];
+
+  h.d.protection = async (id) => {
+    scanned.push(id);
+    return prot();
+  };
+
+  const limits = {
+    maxProtections: 10,
+    maxSettlements: 1,
+  };
+
+  await runKeeper(h.d, limits);
+
+  assert.equal(scanned.length, 10);
+  assert.equal(h.cursor(), 0);
+
+  await runKeeper(h.d, limits);
+
+  assert.ok(scanned.includes(10));
+  assert.ok(scanned.includes(11));
+
+  assert.equal(h.cursor(), 0);
+});
+
+test("D-4: keeper caps settlement attempts per run", async () => {
+    const h = harness(
+        Array.from({ length: 3 }, () =>
+            prot({ t_expire: 1_000n })
+        )
+    );
+
+    const limits = {
+        maxProtections: 10,
+        maxSettlements: 1,
+    };
+
+    await runKeeper(h.d, limits);
+    assert.deepEqual(h.calls, ["settle 0"]);
+
+    await runKeeper(h.d, limits);
+    assert.deepEqual(h.calls, ["settle 0", "settle 1"]);
+
+    await runKeeper(h.d, limits);
+    assert.deepEqual(h.calls, [
+        "settle 0",
+        "settle 1",
+        "settle 2",
+    ]);
+});
+
+test("D-4: failed settlement consumes budget and is retried after wrapping", async () => {
+    const h = harness(
+        Array.from({ length: 2 }, () =>
+            prot({ t_expire: 1_000n })
+        )
+    );
+
+    h.d.call = async (method, id) => {
+        h.calls.push(`${method} ${id}`);
+
+        if (id === 0) {
+            throw rejected("OracleStale");
+        }
+
+        return {
+            hash: `tx${id}`,
+            status: "SUCCESS",
+        };
+    };
+
+    const limits = {
+        maxProtections: 10,
+        maxSettlements: 1,
+    };
+
+    await runKeeper(h.d, limits);
+    assert.deepEqual(h.calls, ["settle 0"]);
+    assert.equal(h.cursor(), 0);
+
+    await runKeeper(h.d, limits);
+    assert.deepEqual(h.calls, ["settle 0", "settle 1"]);
+
+    await runKeeper(h.d, limits);
+    assert.deepEqual(h.calls, [
+        "settle 0",
+        "settle 1",
+        "settle 0",
+    ]);
 });

@@ -9,7 +9,7 @@ import { insertCall, insertRun, listCalls, listRuns, parseLimit, type DB } from 
 
 export interface KV {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string, opts?: {expirationTtl?: number}) : Promise<void>
+  put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>
 }
 
 interface Env {
@@ -97,7 +97,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (path === "/api/keeper/runs" || path === "/api/keeper/calls") {
     if (req.method !== "GET") {
       return new Response(
-        JSON.stringify({error: "Method not allowed"}),
+        JSON.stringify({ error: "Method not allowed" }),
         {
           status: 405,
           headers: {
@@ -179,9 +179,9 @@ async function route(req: Request, env: Env): Promise<Response> {
       nextId,
       perpdex: env.PERPDEX_ID,
       exposure: {
-        XLM: {long: xlmLong, short: xlmShort},
-        BTC: {long: btcLong, short: btcShort},
-        ETH: {long: ethLong, short: ethShort}
+        XLM: { long: xlmLong, short: xlmShort },
+        BTC: { long: btcLong, short: btcShort },
+        ETH: { long: ethLong, short: ethShort }
       }
     });
   }
@@ -242,7 +242,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (action === "trust") return json({ tx: await prepareTrust(n, source, asset) });
     if (action === "open") {
       const assetName = body.asset;
-      if (assetName !== "XLM" && assetName!== "BTC" && assetName !== "ETH") {
+      if (assetName !== "XLM" && assetName !== "BTC" && assetName !== "ETH") {
         throw new BadRequest("unsupported asset");
       }
       if (body.direction !== "long" && body.direction !== "short") {
@@ -281,9 +281,9 @@ async function route(req: Request, env: Env): Promise<Response> {
         addr(source),
         xdr.ScVal.scvSymbol(assetName),
         xdr.ScVal.scvU32(direction),
-        nativeToScVal(size, {type: "i128"})
+        nativeToScVal(size, { type: "i128" })
       ]);
-      return json({tx});
+      return json({ tx });
     }
     if (action === "close") {
       const args = [
@@ -410,6 +410,17 @@ export async function keep(env: Env): Promise<void> {
       }
     },
 
+    scanCursor: {
+      get: async () => {
+        const raw = await env.KV.get("keeper:scan-cursor");
+        return raw === null ? 0 : safeId(Number(raw));
+      },
+
+      set: async (id) => {
+        await env.KV.put("keeper:scan-cursor", String(id));
+      }
+    },
+
     protection: async (id) => {
       try {
         const result = await read(n, env.VAULT_ID, "protection", [
@@ -462,8 +473,12 @@ export async function keep(env: Env): Promise<void> {
     recordRun: (row) => insertRun(env.DB, row),
 
     log: (msg) => console.error(`[keeper] ${msg}`)
+  }, {
+    maxProtections: 10,
+    maxSettlements: 1,
   });
-}
+};
+
 
 
 export async function watchShock(env: Env): Promise<void> {
@@ -562,6 +577,6 @@ export default {
         break;
       default:
         console.warn(`[cron] Unknown schedule: ${event.cron}`);
-      }
+    }
   }
 };
