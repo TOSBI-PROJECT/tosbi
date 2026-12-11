@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import worker from "../src/worker.ts";
+import { DatabaseSync } from "node:sqlite";
+import type { DB } from "../src/keeper-log.ts";
 
 type Env = Parameters<typeof worker.fetch>[1];
 const vars = readFileSync(new URL("../.dev.vars", import.meta.url), "utf8").trim().split("\n");
@@ -15,9 +17,35 @@ const kv = {
     store.set(key, value);
   }
 }
+const sqlite = new DatabaseSync(":memory:");
+sqlite.exec(readFileSync(
+  new URL("../migrations/0001_keeper_log.sql", import.meta.url),
+  "utf8"
+));
+
+const db: DB = {
+  prepare(sql: string) {
+    let params: (string | number | bigint | null)[] = [];
+    const stmt = {
+      bind(...p: (string | number | bigint | null)[]) {
+        params = p;
+        return stmt;
+      },
+      async run() {
+        sqlite.prepare(sql).run(...params);
+        return { success: true };
+      },
+      async all() {
+        return { results: sqlite.prepare(sql).all(...params) };
+      },
+    };
+    return stmt;
+  },
+};
 const env = {
   ...Object.fromEntries(vars.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])),
-  KV: kv
+  KV: kv,
+  DB: db
 } as unknown as Env
 const friendbot = env.RPC_URL.includes("localhost") ? "http://localhost:8000/friendbot" : "https://friendbot.stellar.org";
 const U = 10_000_000;
@@ -37,7 +65,12 @@ async function signSubmit(kp: Keypair, xdr: string): Promise<Body> {
   return r.body;
 }
 
-const state = async (who: string) => (await call(`/api/state?addr=${who}`)).body;
+const state = async (who: string) => {
+  const response = await call(`/api/state?addr=${who}`);
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  assert.ok(response.body.state, JSON.stringify(response.body));
+  return response.body;
+};
 const ok = (name: string) => console.log(`ok  ${name}`);
 
 const trader = Keypair.random();
@@ -104,8 +137,27 @@ const exceed = await call("/api/quote", { positionId: pos2, amount: "50000", dur
 assert.equal(exceed.body.rejected?.name, "InsufficientCapital");
 ok("exceed-the-pool quote rejected by the contract: InsufficientCapital");
 
-const overPosition = await call("/api/quote", { positionId: pos0, amount: "1001", duration: 86_400, rangeBps: 2_500 });
+
+const position = await call(`/api/position?id=${pos1}`);
+assert.equal(position.status, 200, JSON.stringify(position.body));
+
+const unit = BigInt(U);
+const size = BigInt(position.body.size);
+const mark = BigInt(position.body.mark_price);
+assert.ok(size > 0n && mark > 0n, "invalid position value");
+
+const positionValue = (size * mark) / (unit * unit);
+const excessiveAmount = positionValue * 2n;
+assert.ok(excessiveAmount > positionValue && excessiveAmount <= 50_000n, "invalid excessive amount test fixture");
+
+const overPosition = await call("/api/quote", {
+  positionId: pos1,
+  amount: excessiveAmount.toString(),
+  duration: 86_400,
+  rangeBps: 2_500
+});
 assert.equal(overPosition.status, 400, JSON.stringify(overPosition.body));
+assert.equal(overPosition.body.error, "More cover than the position is worth");
 ok("protection amount exceeding position notional rejected: HTTP 400");
 
 const short = await call("/api/quote", { positionId: pos3, amount: "200", duration: 3_600, rangeBps: 1_000 });
@@ -137,10 +189,22 @@ const ctx = {
   },
   passThroughOnException(): void {},
 } as unknown as ExecutionContext;
-await worker.scheduled({cron: "* * * * *"} as ScheduledController, env, ctx);
-assert.ok(pending.length > 0, "scheduled Worker registered no tasks");
-await Promise.all(pending);
-const afterSettlement = (await call(`/api/protection?id=${id0}`)).body;
+const MAX_KEEPER_RUNS = 10;
+let afterSettlement = beforeSettlement;
+for (let run = 0; run < MAX_KEEPER_RUNS; run++) {
+  pending.length = 0;
+  await worker.scheduled(
+    { cron: "* * * * *" } as ScheduledController,
+    env,
+    ctx
+  );
+  assert.ok(pending.length > 0, "scheduled Worker registered no tasks");
+  await Promise.all(pending);
+  afterSettlement = (await call(`/api/protection?id=${id0}`)).body;
+  if (afterSettlement.status === 1) {
+    break;
+  }
+}
 assert.equal(afterSettlement.status, 1, JSON.stringify(afterSettlement));
 ok("closed first position and Keeper settled protection");
 
