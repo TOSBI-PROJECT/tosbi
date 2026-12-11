@@ -21,31 +21,29 @@ fn b1_mint_requires_the_traders_matching_open_position() {
     let (t, trader) = funded();
     let other = t.trader(0);
     let buy_on = |pos: BytesN<32>| t.buy(&t.quote_on(&trader, pos, 1_000 * USDC, 250 * USDC, USDC));
-
     assert_eq!(
         buy_on(t.open(&other, "XLM", Direction::Long, SIZE)),
-        Err(Error::PositionMismatch)
+        Err(Error::PositionOwnerMismatch)
     );
     assert_eq!(
         buy_on(t.open(&trader, "XLM", Direction::Short, SIZE)),
-        Err(Error::PositionMismatch)
+        Err(Error::PositionDirectionMismatch)
     );
     assert_eq!(
         buy_on(t.open(&trader, "BTC", Direction::Long, SIZE)),
-        Err(Error::PositionMismatch)
+        Err(Error::PositionAssetMismatch)
     );
     assert_eq!(
         buy_on(t.open(&trader, "XLM", Direction::Long, SIZE - 1)),
-        Err(Error::PositionMismatch)
+        Err(Error::PositionSizeInsufficient)
     );
     let closed = t.open(&trader, "XLM", Direction::Long, SIZE);
     t.dex().close(&closed, &None);
-    assert_eq!(buy_on(closed), Err(Error::PositionMismatch));
+    assert_eq!(buy_on(closed), Err(Error::PositionNotOpen));
     assert_eq!(
         buy_on(BytesN::from_array(&t.env, &[9u8; 32])),
-        Err(Error::PositionMismatch)
+        Err(Error::PositionUnavailable)
     );
-
     assert_eq!(t.c().state(), state(10_000, 0, 0, 0));
     buy_on(t.open(&trader, "XLM", Direction::Long, SIZE)).unwrap();
 }
