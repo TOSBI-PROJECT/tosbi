@@ -1,6 +1,7 @@
 target/
 node_modules/
 .dev.vars
+.dev.vars.*
 .wrangler/
 test_snapshots/
 .gstack/

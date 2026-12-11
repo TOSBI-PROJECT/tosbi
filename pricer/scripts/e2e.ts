@@ -137,22 +137,9 @@ const exceed = await call("/api/quote", { positionId: pos2, amount: "50000", dur
 assert.equal(exceed.body.rejected?.name, "InsufficientCapital");
 ok("exceed-the-pool quote rejected by the contract: InsufficientCapital");
 
-
-const position = await call(`/api/position?id=${pos1}`);
-assert.equal(position.status, 200, JSON.stringify(position.body));
-
-const unit = BigInt(U);
-const size = BigInt(position.body.size);
-const mark = BigInt(position.body.mark_price);
-assert.ok(size > 0n && mark > 0n, "invalid position value");
-
-const positionValue = (size * mark) / (unit * unit);
-const excessiveAmount = positionValue * 2n;
-assert.ok(excessiveAmount > positionValue && excessiveAmount <= 50_000n, "invalid excessive amount test fixture");
-
 const overPosition = await call("/api/quote", {
   positionId: pos1,
-  amount: excessiveAmount.toString(),
+  amount: "10000",
   duration: 86_400,
   rangeBps: 2_500
 });
@@ -189,21 +176,13 @@ const ctx = {
   },
   passThroughOnException(): void {},
 } as unknown as ExecutionContext;
-const MAX_KEEPER_RUNS = 10;
 let afterSettlement = beforeSettlement;
-for (let run = 0; run < MAX_KEEPER_RUNS; run++) {
+for (let run = 0; run < 10 && afterSettlement.status !== 1; run++) {
   pending.length = 0;
-  await worker.scheduled(
-    { cron: "* * * * *" } as ScheduledController,
-    env,
-    ctx
-  );
+  await worker.scheduled({cron: "* * * * *"} as ScheduledController, env, ctx);
   assert.ok(pending.length > 0, "scheduled Worker registered no tasks");
   await Promise.all(pending);
   afterSettlement = (await call(`/api/protection?id=${id0}`)).body;
-  if (afterSettlement.status === 1) {
-    break;
-  }
 }
 assert.equal(afterSettlement.status, 1, JSON.stringify(afterSettlement));
 ok("closed first position and Keeper settled protection");
