@@ -7,8 +7,12 @@ export const QUOTE_TTL_SECS = 30n;
 const MAX_AMOUNT = 50_000n * UNIT;
 
 export interface VolTable {
+  generated_at?: string;
   buckets: Record<string, { down: number; up: number }>;
 }
+
+// Recalibration runs every 4 hours; a table older than this means it has stopped.
+const VOL_MAX_AGE = 86_400;
 
 export const ASSETS = ["XLM", "BTC", "ETH"] as const;
 
@@ -39,7 +43,8 @@ export interface Deps {
   position: (id: string) => Promise<Position>;
   vaultState: () => Promise<VaultState>;
   exposure: (asset: string, dir: Direction) => Promise<bigint>;
-  depth: (asset: string) => Promise<number | null>;   // USDC to move the asset 25%; null = not estimated
+  depth: (asset: string) => Promise<number | null>;   // USDC to move the asset 25%; null = no quote
+  shockChecked: (asset: string) => Promise<boolean>;  // false = the shock watch has not run lately
   shock: (asset: string) => Promise<Shock | null>;
 }
 
@@ -61,7 +66,7 @@ export function parseUnits(s: unknown): bigint {
 
 export async function makeQuote(input: Record<string, unknown>, d: Deps): Promise<SignedQuote> {
   const { positionId, duration, rangeBps } = input;
-  if (typeof positionId !== "string" || !/^[0-9a-f]{64}$/.test(positionId)) {
+  if (typeof positionId !== "string" || !/^\d{1,19}$/.test(positionId)) {
     throw new BadRequest("Invalid positionId");
   }
   if (!Number.isInteger(duration)) {
@@ -86,8 +91,13 @@ export async function makeQuote(input: Record<string, unknown>, d: Deps): Promis
     throw new BadRequest("position is not open");
   }
 
-  const bucket = d.volTables[pos.asset]?.buckets[String(duration)];
-  if (bucket === undefined) {
+  const table = d.volTables[pos.asset];
+  // A missing or unreadable date gives NaN, which also refuses.
+  if (table && !(Number(d.now()) - Date.parse(table.generated_at ?? "") / 1000 <= VOL_MAX_AGE)) {
+    throw new Upstream(`${pos.asset} volatility table is out of date`);
+  }
+  const bucket = table?.buckets[String(duration)];
+  if (bucket === undefined || !(bucket.down > 0 && bucket.up > 0)) {
     throw new BadRequest(`duration must be one of ${Object.keys(d.volTables[pos.asset]?.buckets?? {}).join(", ")} seconds`);
   }
   if (amount * UNIT > pos.size * pos.mark_price) {
@@ -100,17 +110,22 @@ export async function makeQuote(input: Record<string, unknown>, d: Deps): Promis
   let other: bigint;
   let depth: number | null;
   let shock: Shock | null;
+  let shockChecked: boolean;
   try {
-    [side, other, depth, shock] = await Promise.all([
+    [side, other, depth, shock, shockChecked] = await Promise.all([
       d.exposure(pos.asset, dir),
       d.exposure(pos.asset, opposite),
       d.depth(pos.asset),
       d.shock(pos.asset),
+      d.shockChecked(pos.asset),
     ]);
   } catch (e) {
     throw new Upstream(`risk data unavailable: ${(e as Error).message}`);
   }
   
+  if (depth === null) throw new Upstream(`${pos.asset} liquidity data unavailable`);
+  if (!shockChecked) throw new Upstream(`${pos.asset} volatility check unavailable`);
+
   let sigma = dir === "long" ? bucket.down : bucket.up;
   const now = d.now();
   if (shock !== null && BigInt(shock.until) > now) {
@@ -123,7 +138,7 @@ export async function makeQuote(input: Record<string, unknown>, d: Deps): Promis
 
   const r = BigInt(rangeBps as number);
   const maxPayout = (amount * r) / 10_000n;
-  if (depth !== null && Number(side + other + maxPayout) / 1e7 > 0.5 * depth) {
+  if (Number(side + other + maxPayout) / 1e7 > 0.5 * depth) {
     throw new BadRequest(`${pos.asset} liquidity cap reached`);
   }
 

@@ -104,7 +104,7 @@ fn g6_only_the_operator_posts_the_vol_hash() {
 }
 
 #[test]
-fn b11_delisted_perpdex_still_settles_early() {
+fn b11_delisted_perpdex_is_not_asked_and_settles_at_expiry() {
     let t = setup_with(Params {
         timelock: 3_600,
         ..params(10_000)
@@ -118,9 +118,9 @@ fn b11_delisted_perpdex_still_settles_early() {
     let q = t.quote(&trader, 1_000 * USDC, 250 * USDC, USDC);
     assert_eq!(t.buy(&q), Err(Error::PerpdexNotAllowed));
 
-    t.feed("XLM", NOW + 3_600, 1_800_000);
     t.dex().close(&pos, &None);
-    assert_eq!(t.c().settle_early(&id), 100 * USDC);
+    assert_eq!(t.c().try_settle_early(&id), Err(Ok(Error::NotClosed)));
+    assert_eq!(t.settle_at(id, 1_800_000), 100 * USDC);
 }
 
 #[test]
@@ -138,4 +138,83 @@ fn g7_disabling_an_asset_still_settles_live_cover() {
     t.env.ledger().set_timestamp(NOW + 3_600);
     t.c().execute(&cid);
     assert_eq!(t.settle_at(id, 1_700_000), 150 * USDC);
+}
+
+#[test]
+fn g8_unsafe_params_are_refused() {
+    let t = setup();
+    for bad in [
+        Params { timelock: 0, ..params(10_000) },
+        Params { util_cap_bps: 10_001, ..params(10_000) },
+        Params { a_min: 60_000 * USDC, ..params(10_000) },
+    ] {
+        assert_eq!(
+            t.c().try_propose(&Change::Params(bad)),
+            Err(Ok(Error::InvalidParams))
+        );
+    }
+}
+
+#[test]
+fn g9_minimum_premium_and_migrate() {
+    let t = setup();
+    t.deposit(10_000 * USDC);
+    let trader = t.trader(1_000 * USDC);
+    let cid = t.c().propose(&Change::MinPremium(2 * USDC));
+    t.env.ledger().set_timestamp(NOW + DAY);
+    t.c().execute(&cid);
+    let q = t.quote(&trader, 100 * USDC, 25 * USDC, USDC);
+    assert_eq!(t.buy(&q), Err(Error::InvalidQuote));
+    let q = t.quote(&trader, 100 * USDC, 25 * USDC, 2 * USDC);
+    t.buy(&q).unwrap();
+    // A fresh deployment is already current.
+    assert_eq!(t.c().try_migrate(), Err(Ok(Error::NoChange)));
+}
+
+#[test]
+fn g10_admin_and_owner_calls_need_their_signature() {
+    let t = setup();
+    let cid = t.c().propose(&Change::Treasury(Address::generate(&t.env)));
+    t.c().pause(&t.owner);
+    let trader = t.trader(100 * USDC);
+    t.env.set_auths(&[]);
+    assert!(t.c().try_unpause().is_err());
+    assert!(t.c().try_cancel(&cid).is_err());
+    assert!(t.c().try_migrate().is_err());
+    assert!(t.c().try_claim(&trader).is_err());
+    assert!(t.c().try_deposit_capital(&trader, &USDC).is_err());
+    assert!(t.c().try_withdraw_request(&USDC).is_err());
+    assert!(t.c().paused());
+}
+
+/// The contract as deployed before the PR 4 fixes (testnet wasm hash 353c7730).
+const V0: &[u8] = include_bytes!("../../fixtures/v0.wasm");
+
+#[test]
+fn u1_the_new_code_reads_and_settles_what_the_old_wasm_stored() {
+    let mut t = setup();
+    let config = t.c().config();
+    let assets = vec![&t.env, symbol_short!("XLM"), symbol_short!("BTC")];
+    t.id = t
+        .env
+        .register(V0, (config.clone(), assets, vec![&t.env, t.perpdex.clone()]));
+    t.deposit(10_000 * USDC);
+    let trader = t.trader(1_000 * USDC);
+    let (_, id) = covered(&t, &trader);
+    let state = t.c().state();
+
+    let env = t.env.clone();
+    env.as_contract(&t.id, || {
+        assert_eq!(ProtectionContract::config(env.clone()), config);
+        assert_eq!(ProtectionContract::state(env.clone()), state);
+        assert_eq!(ProtectionContract::owed(env.clone(), trader.clone()), 0);
+    });
+    env.as_contract(&t.id, || ProtectionContract::migrate(env.clone()))
+        .unwrap();
+
+    let expiry = t.c().protection(&id).unwrap().t_expire;
+    env.ledger().set_timestamp(expiry);
+    t.feed_window("XLM", expiry, 1_500_000);
+    let paid = env.as_contract(&t.id, || ProtectionContract::settle(env.clone(), id));
+    assert_eq!(paid, Ok(250 * USDC));
 }

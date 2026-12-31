@@ -496,7 +496,7 @@ stale-max:      if stale > T_stale_max (2h): settle on last valid TWAP, emit Deg
       <figcaption>The pricer's loadings may be 30 s stale; the invariant and caps are re-checked on-chain regardless, so a stale quote can never over-commit the vault.</figcaption>
     </figure>
 <pre>Quote {
-  perpdex: Address, position_id: BytesN&lt;32&gt;, trader: Address,
+  perpdex: Address, position_id: u64, trader: Address,
   asset: Symbol, direction: u32,
   A: i128, Q: i128, P_start: i128, P_end: i128,
   D: u64, MaxPayout: i128, premium: i128, fee: i128,
@@ -509,7 +509,7 @@ sig = ed25519( pricer_key, sha256(Quote) )</pre>
     id: u64,
     trader: Address,
     perpdex: Address,
-    position_id: BytesN&lt;32&gt;,
+    position_id: u64,
     asset: Symbol,
     direction: Direction,        // Long | Short
     q: i128,                     // units, 7 decimals
@@ -555,7 +555,7 @@ sig = ed25519( pricer_key, sha256(Quote) )</pre>
     <p>Off-chain service that (a) calls <code>settle(id)</code> at <code>t_expire</code> within one oracle resolution; (b) watches PerpDEX close events and calls <code>settle_early(id)</code>; (c) extends TTLs; (d) posts vol-table hashes. Anyone may call <code>settle</code>; the keeper is a liveness convenience, not a trust dependency.</p>
 
     <h3>7.6 Required PerpDEX Position Contract interface</h3>
-<pre>fn get_position(position_id: BytesN&lt;32&gt;) -&gt; Position {
+<pre>fn get_position(position_id: u64) -&gt; Position {
     owner: Address, asset: Symbol, direction: Direction,
     size: i128, entry_price: i128, mark_price: i128,
     status: PositionStatus,          // Open | Closed | Liquidated

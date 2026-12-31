@@ -4,8 +4,7 @@
 #![no_std]
 
 use soroban_sdk::{
-    contract, contractclient, contractevent, contractimpl, contracttype, Address, BytesN, Env,
-    Symbol,
+    contract, contractclient, contractevent, contractimpl, contracttype, Address, Env, Symbol,
 };
 
 #[contracttype]
@@ -65,7 +64,7 @@ pub trait Sep40 {
 #[contractevent]
 pub struct PositionClosed {
     #[topic]
-    pub position_id: BytesN<32>,
+    pub position_id: u64,
     pub close_price: i128,
     pub close_ts: u64,
     pub status: PositionStatus,
@@ -75,7 +74,7 @@ pub struct PositionClosed {
 enum Key {
     Oracle,
     Next,
-    Pos(BytesN<32>),
+    Pos(u64),
 }
 
 #[contract]
@@ -88,20 +87,11 @@ impl MockPerpdex {
         env.storage().instance().set(&Key::Next, &0u64);
     }
 
-    pub fn open(
-        env: Env,
-        owner: Address,
-        asset: Symbol,
-        direction: Direction,
-        size: i128,
-    ) -> BytesN<32> {
+    pub fn open(env: Env, owner: Address, asset: Symbol, direction: Direction, size: i128) -> u64 {
         owner.require_auth();
         assert!(size > 0, "size must be positive");
         let n: u64 = env.storage().instance().get(&Key::Next).unwrap();
         env.storage().instance().set(&Key::Next, &(n + 1));
-        let mut raw = [0u8; 32];
-        raw[24..].copy_from_slice(&n.to_be_bytes());
-        let id = BytesN::from_array(&env, &raw);
         let mark = mark(&env, &asset);
         let pos = Position {
             owner,
@@ -115,12 +105,31 @@ impl MockPerpdex {
             close_price: None,
             close_ts: None,
         };
-        env.storage().persistent().set(&Key::Pos(id.clone()), &pos);
-        id
+        env.storage().persistent().set(&Key::Pos(n), &pos);
+        n
     }
 
-    pub fn get_position(env: Env, position_id: BytesN<32>) -> Position {
-        let mut pos = load(&env, &position_id);
+    /// The write functions of TOSBI-PROJECT/PerpDEX that the demo calls, so local runs use the same
+    /// Worker code. No collateral is taken.
+    pub fn open_position(
+        env: Env,
+        trader: Address,
+        asset: Symbol,
+        direction: Direction,
+        collateral: i128,
+        leverage: u32,
+        _acceptable_price: Option<i128>,
+    ) -> u64 {
+        let size = collateral * i128::from(leverage) * 10_000_000 / mark(&env, &asset);
+        Self::open(env, trader, asset, direction, size)
+    }
+
+    pub fn close_position(env: Env, position_id: u64, _acceptable_price: Option<i128>) {
+        end(&env, position_id, None, PositionStatus::Closed);
+    }
+
+    pub fn get_position(env: Env, position_id: u64) -> Position {
+        let mut pos = load(&env, position_id);
         if pos.status == PositionStatus::Open {
             pos.mark_price = mark(&env, &pos.asset);
         }
@@ -128,17 +137,17 @@ impl MockPerpdex {
     }
 
     /// Closes at `price`, or at the oracle mark when `price` is None.
-    pub fn close(env: Env, position_id: BytesN<32>, price: Option<i128>) {
+    pub fn close(env: Env, position_id: u64, price: Option<i128>) {
         end(&env, position_id, price, PositionStatus::Closed);
     }
 
-    pub fn liquidate(env: Env, position_id: BytesN<32>, price: Option<i128>) {
+    pub fn liquidate(env: Env, position_id: u64, price: Option<i128>) {
         end(&env, position_id, price, PositionStatus::Liquidated);
     }
 
     /// Partial close: shrinks the open position to `size`.
-    pub fn reduce(env: Env, position_id: BytesN<32>, size: i128) {
-        let mut pos = load(&env, &position_id);
+    pub fn reduce(env: Env, position_id: u64, size: i128) {
+        let mut pos = load(&env, position_id);
         pos.owner.require_auth();
         assert!(
             pos.status == PositionStatus::Open && size > 0 && size < pos.size,
@@ -149,15 +158,15 @@ impl MockPerpdex {
     }
 }
 
-fn load(env: &Env, id: &BytesN<32>) -> Position {
+fn load(env: &Env, id: u64) -> Position {
     env.storage()
         .persistent()
-        .get(&Key::Pos(id.clone()))
+        .get(&Key::Pos(id))
         .expect("no such position")
 }
 
-fn end(env: &Env, id: BytesN<32>, price: Option<i128>, status: PositionStatus) {
-    let mut pos = load(env, &id);
+fn end(env: &Env, id: u64, price: Option<i128>, status: PositionStatus) {
+    let mut pos = load(env, id);
     pos.owner.require_auth();
     assert!(pos.status == PositionStatus::Open, "position not open");
     let close_price = price.unwrap_or_else(|| mark(env, &pos.asset));
@@ -165,7 +174,7 @@ fn end(env: &Env, id: BytesN<32>, price: Option<i128>, status: PositionStatus) {
     pos.status = status;
     pos.close_price = Some(close_price);
     pos.close_ts = Some(close_ts);
-    env.storage().persistent().set(&Key::Pos(id.clone()), &pos);
+    env.storage().persistent().set(&Key::Pos(id), &pos);
     PositionClosed {
         position_id: id,
         close_price,

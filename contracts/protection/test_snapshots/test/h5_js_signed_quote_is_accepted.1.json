@@ -248,7 +248,7 @@
                         "symbol": "position_id"
                       },
                       "val": {
-                        "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                        "u64": "0"
                       }
                     },
                     {
@@ -302,7 +302,7 @@
                   ]
                 },
                 {
-                  "bytes": "b5bd05b88444d81275d85ddb031c58294b11b2cabe10de94165733bed93c218c88a456ebf6d4eb925dd2b2ba07e66f79229c17839d9ff8317ce3c22a2be3e90e"
+                  "bytes": "bb4868143f704478d1ea21beecd48893f3be0d962b240eaa27fe291b4ab0dfdc39a439c37bf51dc0b05378fd0e9f1629fbb231a47fba0e6016fd1f1f7c90a80e"
                 }
               ]
             }
@@ -374,7 +374,7 @@
               "seq_num": "0",
               "num_sub_entries": 0,
               "inflation_dest": null,
-              "flags": 0,
+              "flags": 2,
               "home_domain": "",
               "thresholds": "01010101",
               "signers": [],
@@ -561,7 +561,7 @@
                     "address": "CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                    "u64": "0"
                   }
                 ]
               },
@@ -699,7 +699,7 @@
                       "symbol": "position_id"
                     },
                     "val": {
-                      "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                      "u64": "0"
                     }
                   },
                   {
@@ -1134,6 +1134,18 @@
                           }
                         ]
                       }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Version"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u32": 1
+                      }
                     }
                   ]
                 }
@@ -1197,7 +1209,7 @@
                     "symbol": "Pos"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                    "u64": "0"
                   }
                 ]
               },

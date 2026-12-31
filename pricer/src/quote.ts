@@ -25,7 +25,7 @@ export interface Quote {
 const TYPES = {
   vault: "address",
   perpdex: "address",
-  position_id: "bytes",
+  position_id: "u64",
   trader: "address",
   asset: "symbol",
   direction: "u32",
@@ -51,8 +51,6 @@ export function quoteToScVal(q: Quote): xdr.ScVal {
       let v;
       if (k === "direction") {
         v = q.direction === "long" ? 0 : 1;
-      } else if (k === "position_id") {
-        v = Buffer.from(q.position_id, "hex");
       } else {
         v = q[k];
       }

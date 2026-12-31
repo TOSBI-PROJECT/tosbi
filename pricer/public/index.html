@@ -391,7 +391,7 @@
         <p id="sales-status" role="status"></p>
         <p class="muted" style="margin-top:10px">Vault <a id="vault-link" target="_blank" rel="noopener"><code
               id="vault-id"></code></a></p>
-        <p class="muted">Mock PerpDEX <a id="perpdex-link" target="_blank" rel="noopener"><code
+        <p class="muted">PerpDEX <a id="perpdex-link" target="_blank" rel="noopener"><code
               id="perpdex-id"></code></a></p>
       </section>
 
@@ -401,7 +401,7 @@
           protection.</p>
         <div class="actions">
           <button id="fund-xlm" disabled>Get testnet XLM</button>
-          <button id="fund-usdc" disabled>Get 1,000 <span class="asset-code">tUSDC</span></button>
+          <button id="fund-usdc" disabled>Get 5,000 <span class="asset-code">tUSDC</span></button>
         </div>
         <p style="margin-top:12px">Your balance: <strong id="bal">–</strong> · Your active reserve: <strong
             id="wres">–</strong></p>
@@ -410,7 +410,7 @@
       <section class="wide" aria-labelledby="position-h">
         <h2 id="position-h">2. Open a test position</h2>
         <p class="muted">
-          Open a mock PerpDEX position before buying protection.
+          Open a PerpDEX position before buying protection.
         </p>
 
         <form id="position-form">
@@ -433,8 +433,13 @@
             </div>
 
             <div>
-              <label for="position-notional">Position size (USD)</label>
-              <input id="position-notional" type="number" min="1" step="any" value="1000" required>
+              <label for="position-collateral">Collateral (tUSDC)</label>
+              <input id="position-collateral" type="number" min="10" step="any" value="100" required>
+            </div>
+
+            <div>
+              <label for="position-leverage">Leverage (1–20x)</label>
+              <input id="position-leverage" type="number" min="1" max="20" step="1" value="10" required>
             </div>
           </div>
 
@@ -442,11 +447,6 @@
             Open position
           </button>
         </form>
-
-        <div style="margin-top:16px">
-          <label for="close-price">Close at price (USD)</label>
-          <input id="close-price" type="number" min="0" step="any" placeholder="Optional closing price">
-        </div>
 
         <h2 style="margin-top:16px">Your positions</h2>
         <div id="positions">
@@ -536,12 +536,13 @@
     </div>
   </main>
 
-  <script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.1/build/index.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.1/build/index.min.js"
+    integrity="sha384-PBwq0JVfqy16Z6jvKJPx93jpStXbwF2oWvsRTODkvE/3hOX5zmLvAuMiKgAaxe2b" crossorigin="anonymous"></script>
   <script>
     const F = window.freighterApi;
     const UNIT = 1e7;
     const $ = (id) => document.getElementById(id);
-    const fmt = (u) => (Number(u) / UNIT).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    const fmt = (u) => (Number(u) / UNIT).toLocaleString('en-US', { maximumFractionDigits: 2 });
     const price = (u) => (Number(u) / UNIT).toFixed(5);
 
     const MESSAGES = {
@@ -580,6 +581,13 @@
       PositionAssetMismatch: "The position asset does not match the protection request.",
       PositionDirectionMismatch: "The position direction does not match the protection request.",
       PositionSizeInsufficient: "The position size is too small for the requested protection.",
+      CollateralTooSmall: "The PerpDEX needs at least 10 tUSDC of collateral.",
+      InvalidLeverage: "Leverage must be from 1 to 20.",
+      PriceStale: "The PerpDEX price is stale. Please try again shortly.",
+      PriceUnavailable: "The PerpDEX has no price right now. Please try again shortly.",
+      SideCapExceeded: "The PerpDEX has reached its cap for this side of the market.",
+      InsufficientLiquidity: "The PerpDEX pool cannot back a position this large.",
+      PositionLiquidatable: "This position can only be liquidated now.",
     };
 
     let me = null, data = null, current = null, timer = null;
@@ -620,7 +628,8 @@
     }
 
     function myPositions() {
-      return loadIds("positions");
+      // ids saved before they became numbers are 64 hex characters
+      return loadIds("positions").filter((id) => /^\d{1,19}$/.test(id));
     }
 
     function log(kind, text, hash) {
@@ -815,48 +824,7 @@
               positionId: id
             });
           });
-          const closePriceBtn = document.createElement("button");
-          closePriceBtn.textContent = "Close at price";
-          closePriceBtn.onclick = () => busy(closePriceBtn, async () => {
-            const closingPrice = $("close-price").value.trim();
-            if (!closingPrice || !Number.isFinite(Number(closingPrice)) || Number(closingPrice) <= 0) {
-              throw new Error("Enter a valid closing price greater than zero.");
-            }
-            await action("Close position at price", {
-              action: "close",
-              positionId: id,
-              price: closingPrice
-            });
-          });
-          const halveBtn = document.createElement("button");
-          halveBtn.textContent = "Halve";
-          halveBtn.onclick = () => busy(halveBtn, async () => {
-            const currentSize = BigInt(position.size);
-            const remainingSize = currentSize / 2n;
-            if (remainingSize <= 0n || remainingSize >= currentSize) {
-              throw new Error("This position cannot be halved.");
-            }
-            const whole = remainingSize / 10000000n;
-            const fraction = (remainingSize % 10000000n).toString().padStart(7, "0");
-            const size = `${whole}.${fraction}`;
-            await action("Halve position", { action: "reduce", positionId: id, size });
-          });
-          const liquidateBtn = document.createElement("button");
-          liquidateBtn.textContent = "Liquidate";
-          liquidateBtn.className = "danger";
-          liquidateBtn.onclick = () => busy(liquidateBtn, async () => {
-            await action("Liquidate position", {
-              action: "liquidate",
-              positionId: id
-            });
-          });
-
-          actions.append(
-            closeBtn,
-            closePriceBtn,
-            halveBtn,
-            liquidateBtn
-          );
+          actions.append(closeBtn);
 
         }
         tr.append(actions);
@@ -1037,6 +1005,7 @@
 
     function renderQuote(q) {
       const box = $("quote"); box.hidden = false; box.replaceChildren();
+      box.tabIndex = -1; box.focus();
       const add = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; box.append(e); return e; };
       if (q.rejected) {
         add("p", explain(q.rejected), "msg-bad");
@@ -1065,11 +1034,14 @@
       const status = add("p", "", "muted"); status.setAttribute("role", "status");
       const buy = document.createElement("button"); buy.className = "primary"; buy.textContent = "Buy protection";
       box.append(buy);
+      const again = document.createElement("button"); again.textContent = "Get new quote"; again.hidden = true;
+      again.onclick = () => $("quote-form").requestSubmit();
+      box.append(again);
       clearInterval(timer);
       const tick = () => {
         const left = Number(t.expires_at) - Math.floor(Date.now() / 1000);
         status.textContent = left > 0 ? `Quote valid for ${left}s` : "Quote expired. Get a new quote.";
-        if (left <= 0) { buy.disabled = true; buy.dataset.expired = "1"; clearInterval(timer); }
+        if (left <= 0) { buy.disabled = true; buy.dataset.expired = "1"; again.hidden = false; clearInterval(timer); }
       };
       tick(); timer = setInterval(tick, 1000);
       buy.onclick = () => busy(buy, async () => {
@@ -1080,6 +1052,7 @@
         const ids = myIds(); ids.push(String(r.result)); saveIds("ids", ids);
         log("ok", `Protection #${r.result} is live`);
         await renderMine();
+        $("mine").tabIndex = -1; $("mine").focus();
       });
     }
 
@@ -1155,7 +1128,7 @@
     $("fund-usdc").onclick = () => busy($("fund-usdc"), async () => {
       if (data.wallet.balance === null && !(await action(`Add ${data.asset.code} trustline`, { action: "trust" }))) return;
       const r = await api("/api/faucet", { addr: me });
-      log(r.status === "SUCCESS" ? "ok" : "bad", `Faucet sent 1,000 ${data.asset.code}`, r.hash);
+      log(r.status === "SUCCESS" ? "ok" : "bad", `Faucet sent 5,000 ${data.asset.code}`, r.hash);
       await refresh();
     });
     $("quote-form").onsubmit = (e) => {
@@ -1184,19 +1157,21 @@
         }
         const asset = $("position-asset").value;
         const direction = $("position-direction").value;
-        const notional = $("position-notional").value.trim();
-        if (!Number.isFinite(Number(notional)) || Number(notional) <= 0) {
-          throw new Error("Position size must be greater than zero.");
+        const collateral = $("position-collateral").value.trim();
+        const leverage = Number($("position-leverage").value);
+        if (!(Number(collateral) >= 10)) {
+          throw new Error("Collateral must be at least 10 tUSDC.");
         }
         const receipt = await action("Open position", {
           action: "open",
           asset,
           direction,
-          notional
+          collateral,
+          leverage
         });
         if (!receipt) return;
         const positionId = String(receipt.result);
-        if (!/^[0-9a-f]{64}$/.test(positionId)) {
+        if (!/^\d{1,19}$/.test(positionId)) {
           throw new Error("Position opened, but the returned position ID is invalid.");
         }
         const ids = myPositions();
@@ -1219,11 +1194,12 @@
           action: "open",
           asset: "XLM",
           direction: "long",
-          notional: "60000"
+          collateral: "3000",
+          leverage: 20
         });
         if (!receipt) return;
         positionId = String(receipt.result);
-        if (!/^[0-9a-f]{64}$/.test(positionId)) {
+        if (!/^\d{1,19}$/.test(positionId)) {
           throw new Error("Invalid position ID returned by PerpDEX.");
         }
         const ids = myPositions();

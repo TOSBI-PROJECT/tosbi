@@ -23,14 +23,14 @@ testnet)
   ;;
 esac
 
-for k in owner operator keeper issuer treasury pricer signer-tosbi signer-pdx; do
+for k in owner operator keeper issuer treasury pricer faucet signer-tosbi signer-pdx; do
   stellar keys address "tosbi-$k" >/dev/null 2>&1 || stellar keys generate "tosbi-$k" >/dev/null
 done
 
 ADMIN_NAME="tosbi-admin-$(date +%s)"
 stellar keys generate "$ADMIN_NAME" >/dev/null
 
-for k in owner operator keeper issuer treasury pricer signer-tosbi signer-pdx; do
+for k in owner operator keeper issuer treasury pricer faucet signer-tosbi signer-pdx; do
   stellar keys fund "tosbi-$k" --network "$NET"
 done
 
@@ -52,7 +52,7 @@ stellar tx new set-options --source "$ADMIN_NAME" --signer "$SIGNER_PDX" --signe
 stellar tx new set-options --source "$ADMIN_NAME" --master-weight 0 --low-threshold 2 --med-threshold 2 --high-threshold 2 --network "$NET"
 
 ASSET="$CODE:$ISSUER"
-for k in owner treasury; do
+for k in owner treasury faucet; do
   stellar tx new change-trust --source "tosbi-$k" --line "$ASSET" --network "$NET"
 done
 stellar contract asset deploy --asset "$ASSET" --source tosbi-issuer --network "$NET"
@@ -73,11 +73,11 @@ PERPDEX=$(stellar contract deploy --wasm "$ROOT/target/wasm32v1-none/release/tos
 
 if [[ "$NET" == "local" ]]; then
   MIN_POSITION_AGE=0
-  ACTIVATION_DELAY=0
 else
   MIN_POSITION_AGE=60
-  ACTIVATION_DELAY=300
 fi
+# The local oracle has a single record, so a close must land before activation to settle at once.
+ACTIVATION_DELAY=300
 
 TIMELOCK=300
 
@@ -128,6 +128,9 @@ VAULT=$(stellar contract deploy --wasm "$ROOT/target/wasm32v1-none/release/tosbi
 stellar tx new payment --source-account tosbi-issuer --destination "$OWNER" --asset "$ASSET" --amount "$POOL" --network "$NET"
 stellar contract invoke --id "$VAULT" --source-account tosbi-owner --network "$NET" -- deposit_capital --from "$OWNER" --amount "$POOL"
 
+# The Worker gets a funded distributor, never the issuer key.
+stellar tx new payment --source-account tosbi-issuer --destination "$(addr faucet)" --asset "$ASSET" --amount "$((1000000 * U))" --network "$NET"
+
 cat >"$ROOT/pricer/.dev.vars" <<VARS
 RPC_URL=$RPC
 NETWORK_PASSPHRASE=$PASS
@@ -138,7 +141,7 @@ ADMIN_ID=$ADMIN
 ASSET_CODE=$CODE
 ASSET_ISSUER=$ISSUER
 PRICER_SECRET=$(stellar keys secret tosbi-pricer)
-FAUCET_SECRET=$(stellar keys secret tosbi-issuer)
+FAUCET_SECRET=$(stellar keys secret tosbi-faucet)
 KEEPER_SECRET=$(stellar keys secret tosbi-keeper)
 OPERATOR_SECRET=$(stellar keys secret tosbi-operator)
 VARS

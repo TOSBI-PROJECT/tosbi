@@ -1,7 +1,7 @@
 //! The PerpDEX Position Contract interface (spec §7.6 plus `open_ts`). Must stay byte-identical
 //! to `contracts/mock-perpdex`: same field names, same enum numbers.
 
-use soroban_sdk::{contractclient, contracttype, Address, BytesN, Env, Symbol};
+use soroban_sdk::{contractclient, contracttype, Address, Env, Symbol};
 
 use crate::Direction;
 
@@ -33,11 +33,11 @@ pub struct Position {
 #[allow(dead_code)]
 #[contractclient(name = "PerpdexClient")]
 pub trait Perpdex {
-    fn get_position(env: Env, position_id: BytesN<32>) -> Position;
+    fn get_position(env: Env, position_id: u64) -> Position;
 }
 
 /// None when the PerpDEX call fails (unknown id, contract error).
-pub fn get(env: &Env, perpdex: &Address, id: &BytesN<32>) -> Option<Position> {
+pub fn get(env: &Env, perpdex: &Address, id: &u64) -> Option<Position> {
     match PerpdexClient::new(env, perpdex).try_get_position(id) {
         Ok(Ok(p)) => Some(p),
         _ => None,

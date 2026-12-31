@@ -20,6 +20,9 @@ const BPS: i128 = 10_000;
 const UNIT: u64 = 10_000_000;
 const MIN_WINDOW: u64 = 300;
 const MAX_WINDOW: u64 = 1_800;
+/// Bump with every upgrade that needs `migrate`. Stored structs must never change layout: an old
+/// entry would stop decoding and every call would trap. Put new data under a new `Key`.
+const VERSION: u32 = 1;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -59,11 +62,12 @@ pub enum Error {
     PositionAssetMismatch = 32,
     PositionDirectionMismatch = 33,
     PositionSizeInsufficient = 34,
+    InvalidParams = 35,
 }
 
 #[contractclient(name = "PerpdexClient")]
 pub trait PerpdexInterface {
-    fn get_position(env: Env, position_id: BytesN<32>) -> Option<Position>;
+    fn get_position(env: Env, position_id: u64) -> Option<Position>;
 }
 
 #[contracttype]
@@ -104,7 +108,7 @@ pub struct Params {
     pub side_cap_bps: u32,     // 2500 = one (asset, direction)
     pub asset_cap_bps: u32,    // 4000 = one asset, both directions
     pub mark_tol_bps: u32,     // 50 = quote p_start within 0.5% of the position's mark
-    pub close_tol_bps: u32,    // 150 (used in Task 3)
+    pub close_tol_bps: u32,    // unused since closes price on the TWAP; kept for the stored layout
     pub min_position_age: u64, // 60 s
     pub record_cap_bps: u32,   // 1500 (Task 2)
     pub stale_max: u64,        // 7200 s (Task 2)
@@ -133,7 +137,7 @@ pub struct Quote {
     // field order doesn't matter for XDR (keys are sorted), names do
     pub vault: Address,
     pub perpdex: Address,
-    pub position_id: BytesN<32>,
+    pub position_id: u64,
     pub trader: Address,
     pub asset: Symbol,
     pub direction: Direction,
@@ -157,7 +161,7 @@ pub struct Protection {
     pub id: u64,
     pub trader: Address,
     pub perpdex: Address,
-    pub position_id: BytesN<32>,
+    pub position_id: u64,
     pub asset: Symbol,
     pub direction: Direction,
     pub qty: i128,
@@ -215,10 +219,13 @@ enum Key {
     Perpdex(Address),
     Exposure(Symbol, Direction),
     Protection(u64),
-    Covered(Address, BytesN<32>),
+    Covered(Address, u64),
     WalletReserved(Address),
     Nonce(u64),
     Change(u64),
+    Owed(Address),
+    MinPremium,
+    Version,
 }
 
 #[contractevent]
@@ -260,13 +267,25 @@ pub struct Settled {
     pub degraded: bool,
 }
 
+/// A payout the token refused to deliver; the trader collects it with `claim`.
+#[contractevent]
+pub struct PayoutOwed {
+    #[topic]
+    pub trader: Address,
+    pub amount: i128,
+}
+
 #[contract]
 pub struct ProtectionContract;
 
 #[contractimpl]
 impl ProtectionContract {
     pub fn __constructor(env: Env, config: Config, assets: Vec<Symbol>, perpdexes: Vec<Address>) {
+        if !governance::valid(&config.params) {
+            soroban_sdk::panic_with_error!(&env, Error::InvalidParams);
+        }
         let s = env.storage().instance();
+        s.set(&Key::Version, &VERSION);
         s.set(&Key::Config, &config);
         s.set(&Key::Vault, &Vault::default());
         s.set(&Key::NextId, &0u64);
@@ -329,7 +348,7 @@ impl ProtectionContract {
 
         set_persistent(
             &env,
-            &Key::Covered(quote.perpdex.clone(), quote.position_id.clone()),
+            &Key::Covered(quote.perpdex.clone(), quote.position_id),
             &id,
         );
 
@@ -473,83 +492,117 @@ impl ProtectionContract {
         wallet_reserved(&env, &trader)
     }
 
+    /// Anyone may call after expiry. A position closed before expiry is priced at its close.
     pub fn settle(env: Env, id: u64) -> Result<i128, Error> {
         let mut protection = active(&env, id)?;
-        let now = env.ledger().timestamp();
-        if now < protection.t_expire {
+        if env.ledger().timestamp() < protection.t_expire {
             return Err(Error::NotExpired);
         }
 
         let cfg = config(&env);
-        let twap_price = oracle::twap(
-            &env,
-            &cfg.oracle,
-            &cfg.params,
-            &protection.asset,
-            protection.t_expire,
-            protection.window,
-        );
-        let (price, degraded) = match twap_price {
-            Some(price) => (price, false),
-            None => {
-                if now < protection.t_expire + cfg.params.stale_max {
-                    return Err(Error::OracleStale);
-                }
-                let fallback =
-                    oracle::last(&env, &cfg.oracle, &protection.asset).ok_or(Error::OracleStale)?;
-                (fallback, true)
+        match close_time(&env, &protection) {
+            Some(ts) if ts < protection.t_expire => {
+                settle_at(&env, &cfg, &mut protection, ts, true)
             }
-        };
-
-        finish(&env, &cfg, &mut protection, price, false, degraded)
+            _ => {
+                let end = protection.t_expire;
+                settle_at(&env, &cfg, &mut protection, end, false)
+            }
+        }
     }
 
     pub fn settle_early(env: Env, id: u64) -> Result<i128, Error> {
-        let mut protection = active(&env, id)?;
-
-        let position = position::get(&env, &protection.perpdex, &protection.position_id)
-            .ok_or(Error::NotClosed)?;
-
-        let reduced = position.status == PositionStatus::Open && position.size < protection.qty;
-        if position.status == PositionStatus::Open && !reduced {
-            return Err(Error::NotClosed);
+        if paused(&env) {
+            return Err(Error::Paused);
         }
-
-        let now = env.ledger().timestamp();
-        let ts = if reduced {
-            now
-        } else {
-            position.close_ts.unwrap_or(now)
-        };
-
+        let mut protection = active(&env, id)?;
+        let ts = close_time(&env, &protection).ok_or(Error::NotClosed)?;
         if ts >= protection.t_expire {
             return Self::settle(env, id);
         }
 
         let cfg = config(&env);
-        if ts < protection.t_active {
-            let price = protection.p_start;
-            return finish(&env, &cfg, &mut protection, price, true, false);
-        }
-
-        let reference = oracle::price_at(&env, &cfg.oracle, &protection.asset, ts)
-            .or_else(|| oracle::last(&env, &cfg.oracle, &protection.asset))
-            .ok_or(Error::OracleStale)?;
-
-        let price = if let Some(close) = position.close_price {
-            if !reduced
-                && (close - reference).abs() * BPS <= reference * (cfg.params.close_tol_bps as i128)
-            {
-                close
-            } else {
-                reference
-            }
-        } else {
-            reference
-        };
-
-        finish(&env, &cfg, &mut protection, price, true, false)
+        settle_at(&env, &cfg, &mut protection, ts, true)
     }
+
+    /// Collects payouts the token refused at settlement time.
+    pub fn claim(env: Env, trader: Address) -> Result<i128, Error> {
+        trader.require_auth();
+        let key = Key::Owed(trader.clone());
+        let amount: i128 = env.storage().persistent().get(&key).ok_or(Error::NotFound)?;
+        env.storage().persistent().remove(&key);
+        let cfg = config(&env);
+        pay(
+            &env,
+            &cfg.token,
+            &env.current_contract_address(),
+            &trader,
+            amount,
+        )?;
+        Ok(amount)
+    }
+
+    pub fn owed(env: Env, trader: Address) -> i128 {
+        env.storage()
+            .persistent()
+            .get(&Key::Owed(trader))
+            .unwrap_or(0)
+    }
+}
+
+/// When the covered position was closed or liquidated, or None. The PerpDEX's answer is only
+/// trusted if it is still allowed, describes the same position and gives a plausible close time.
+fn close_time(env: &Env, p: &Protection) -> Option<u64> {
+    if !perpdex_allowed(env, &p.perpdex) {
+        return None;
+    }
+    let position = position::get(env, &p.perpdex, &p.position_id)?;
+    if position.status == PositionStatus::Open
+        || position.owner != p.trader
+        || position.asset != p.asset
+        || position.direction != p.direction
+    {
+        return None;
+    }
+    position
+        .close_ts
+        .filter(|ts| *ts >= p.t_mint && *ts <= env.ledger().timestamp())
+}
+
+fn perpdex_allowed(env: &Env, perpdex: &Address) -> bool {
+    env.storage()
+        .instance()
+        .get(&Key::Perpdex(perpdex.clone()))
+        .unwrap_or(false)
+}
+
+/// Settles at the TWAP ending at `end`: the expiry, or the close of the position.
+fn settle_at(
+    env: &Env,
+    cfg: &Config,
+    p: &mut Protection,
+    end: u64,
+    early: bool,
+) -> Result<i128, Error> {
+    if early && end < p.t_active {
+        let price = p.p_start;
+        return finish(env, cfg, p, price, true, false);
+    }
+
+    let twap = oracle::twap(env, &cfg.oracle, &cfg.params, &p.asset, end, p.window);
+    let (price, degraded) = match twap {
+        Some(price) => (price, false),
+        None => {
+            if env.ledger().timestamp() < end + cfg.params.stale_max {
+                return Err(Error::OracleStale);
+            }
+            let price = oracle::fallback(env, &cfg.oracle, &p.asset, end, cfg.params.stale_max)
+                .ok_or(Error::OracleStale)?;
+            (price, true)
+        }
+    };
+
+    finish(env, cfg, p, price, early, degraded)
 }
 
 fn config(env: &Env) -> Config {
@@ -650,6 +703,12 @@ fn check_quote(env: &Env, quote: &Quote, cfg: &Config) -> Result<(), Error> {
         || quote.duration == 0
         || quote.qty <= 0
         || quote.p_start <= 0
+        || quote.premium
+            < env
+                .storage()
+                .instance()
+                .get::<_, i128>(&Key::MinPremium)
+                .unwrap_or(0)
     {
         return Err(Error::InvalidQuote);
     }
@@ -673,7 +732,7 @@ fn check_quote(env: &Env, quote: &Quote, cfg: &Config) -> Result<(), Error> {
         return Err(Error::NonceUsed);
     }
 
-    let covered = Key::Covered(quote.perpdex.clone(), quote.position_id.clone());
+    let covered = Key::Covered(quote.perpdex.clone(), quote.position_id);
     if env.storage().persistent().has(&covered) {
         return Err(Error::AlreadyCovered);
     }
@@ -728,12 +787,7 @@ fn check_capacity(env: &Env, quote: &Quote, cfg: &Config) -> Result<(Vault, i128
 }
 
 fn check_position(env: &Env, quote: &Quote, params: &Params) -> Result<(), Error> {
-    let allowed = env
-        .storage()
-        .instance()
-        .get(&Key::Perpdex(quote.perpdex.clone()))
-        .unwrap_or(false);
-    if !allowed {
+    if !perpdex_allowed(env, &quote.perpdex) {
         return Err(Error::PerpdexNotAllowed);
     }
 
@@ -816,21 +870,24 @@ fn finish(
 
     env.storage()
         .persistent()
-        .remove(&Key::Covered(p.perpdex.clone(), p.position_id.clone()));
+        .remove(&Key::Covered(p.perpdex.clone(), p.position_id));
 
     p.status = Status::Settled;
     p.settle_price = price;
     p.payout = payout;
     set_persistent(env, &Key::Protection(p.id), p);
 
-    if payout > 0 {
-        pay(
-            env,
-            &cfg.token,
-            &env.current_contract_address(),
-            &p.trader.clone(),
-            payout,
-        )?;
+    // A frozen or missing trustline must not keep the reserve locked forever.
+    let vault_address = env.current_contract_address();
+    if payout > 0 && pay(env, &cfg.token, &vault_address, &p.trader, payout).is_err() {
+        let key = Key::Owed(p.trader.clone());
+        let owed: i128 = env.storage().persistent().get(&key).unwrap_or(0);
+        set_persistent(env, &key, &(owed + payout));
+        PayoutOwed {
+            trader: p.trader.clone(),
+            amount: payout,
+        }
+        .publish(env);
     }
 
     Settled {

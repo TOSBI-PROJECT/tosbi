@@ -1,40 +1,73 @@
-
 {
-  "name": "tosbi-demo",
-  "main": "src/worker.ts",
-  "compatibility_date": "2026-09-01",
-  "compatibility_flags": [
-    "nodejs_compat"
-  ],
-  "assets": {
-    "directory": "./public"
-  },
-  "vars": {
-    "RPC_URL": "https://soroban-testnet.stellar.org",
-    "NETWORK_PASSPHRASE": "Test SDF Network ; September 2015",
-    "VAULT_ID": "CALMXPG35NPERCSU3CAXJXKFC7MRRIRE6DJTKNJFC4ULS3S2QYKCDWGE",
-    "ASSET_CODE": "tUSDC",
-    "ASSET_ISSUER": "GDOVFRRYEBASHQ5CU6WL37NJXV7TE2LREGQLN7RMEIIA2R3K7DUAZJNB",
-    "PERPDEX_ID": "CDOB3GIL3U76WUWXISDXKD3D5PRZGI5UJW2626UCTW6MJX5REAA5E3UQ"
-  },
-  "kv_namespaces": [
-    {
-      "binding": "KV",
-      "id": "3e46da3671e84073a8a4152327eec43b",
-      "remote": false
-    }
-  ],
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "tosbi-keeper",
-      "database_id": "00000000-0000-0000-0000-000000000000"
-    }
-  ],
-  "triggers": {
-    "crons": [
-      "* * * * *",
-      "0 0 * * *"
-    ]
-  }
+	// Top level: the pricer and keeper. env.demo: the testnet page, faucet and demo transactions.
+	"name": "tosbi-api",
+	"main": "src/worker.ts",
+	"compatibility_date": "2026-09-01",
+	"compatibility_flags": [
+		"nodejs_compat"
+	],
+	"vars": {
+		"RPC_URL": "https://soroban-testnet.stellar.org",
+		"NETWORK_PASSPHRASE": "Test SDF Network ; September 2015",
+		"VAULT_ID": "CALMXPG35NPERCSU3CAXJXKFC7MRRIRE6DJTKNJFC4ULS3S2QYKCDWGE",
+		"ASSET_CODE": "tUSDC",
+		"ASSET_ISSUER": "GDOVFRRYEBASHQ5CU6WL37NJXV7TE2LREGQLN7RMEIIA2R3K7DUAZJNB",
+		"PERPDEX_ID": "CDURJB5PFFLXFB6ZKEMJHV2RQLZIKB2LGBGO645QDREJBB63UKQL7HSC"
+	},
+	"kv_namespaces": [
+		{
+			"binding": "KV",
+			"id": "3e46da3671e84073a8a4152327eec43b",
+			"remote": false
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "tosbi-keeper",
+			"database_id": "c79ccaf4-4996-4db9-b23c-1fff40c74824",
+			"migrations_dir": "migrations"
+		}
+	],
+	"observability": {
+		"enabled": true
+	},
+	"ratelimits": [
+		{
+			"name": "LIMITER",
+			"namespace_id": "1001",
+			"simple": { "limit": 60, "period": 60 }
+		}
+	],
+	"triggers": {
+		"crons": [
+			"* * * * *",
+			"*/5 * * * *",
+			"0 0 * * *"
+		]
+	},
+	"env": {
+		// wrangler deploy --env demo. Testnet only. Holds FAUCET_SECRET and no pricer or keeper key.
+		"demo": {
+			"name": "tosbi-demo",
+			// The Worker runs before the files so it can add the page's security headers.
+			"assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+			"vars": {
+				"RPC_URL": "https://soroban-testnet.stellar.org",
+				"NETWORK_PASSPHRASE": "Test SDF Network ; September 2015",
+				"VAULT_ID": "CALMXPG35NPERCSU3CAXJXKFC7MRRIRE6DJTKNJFC4ULS3S2QYKCDWGE",
+				"ASSET_CODE": "tUSDC",
+				"ASSET_ISSUER": "GDOVFRRYEBASHQ5CU6WL37NJXV7TE2LREGQLN7RMEIIA2R3K7DUAZJNB",
+				"PERPDEX_ID": "CDURJB5PFFLXFB6ZKEMJHV2RQLZIKB2LGBGO645QDREJBB63UKQL7HSC"
+			},
+			// Its own namespace (faucet cooldown): the pricer's KV holds the tables that set prices.
+			"kv_namespaces": [{ "binding": "KV" }],
+			"services": [{ "binding": "PRICER", "service": "tosbi-api" }],
+			// No D1: the keeper log belongs to the pricer.
+			"d1_databases": [],
+			"ratelimits": [{ "name": "LIMITER", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } }],
+			// Removes the cron triggers this Worker had before the split.
+			"triggers": { "crons": [] }
+		}
+	}
 }

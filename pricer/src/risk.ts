@@ -13,7 +13,8 @@ export async function writeDepth(kv: KV, asset: string, depth: number): Promise<
     if (!Number.isFinite(depth) || depth < 0) {
         throw new Error(`Invalid market depth for ${asset}`);
     }
-    return kv.put(depthKey(asset), String(depth));
+    // Refreshed daily; expiring means a stalled cron stops quotes instead of pricing on old depth.
+    return kv.put(depthKey(asset), String(depth), { expirationTtl: 3 * 86_400 });
 }
 
 export async function readDepth(kv: KV, asset: string): Promise<number | null> {
@@ -96,4 +97,15 @@ export async function readVolTables(kv: KV, bundle: Record<string, VolTable>): P
     } catch {
         return bundle;
     }
+}
+const SHOCK_CHECKED = "shock-checked";
+
+/** One key for all assets keeps KV writes inside the free tier. */
+export async function writeShockChecked(kv: KV, assets: string[]): Promise<void> {
+    return kv.put(SHOCK_CHECKED, JSON.stringify(assets), { expirationTtl: 900 });
+}
+
+export async function readShockChecked(kv: KV, asset: string): Promise<boolean> {
+    const raw = await kv.get(SHOCK_CHECKED);
+    return raw !== null && (JSON.parse(raw) as string[]).includes(asset);
 }

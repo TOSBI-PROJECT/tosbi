@@ -1,8 +1,29 @@
 use crate::{
     config, set_persistent, Config, Error, Key, Params, ProtectionContract, ProtectionContractArgs,
-    ProtectionContractClient,
+    ProtectionContractClient, BPS, VERSION,
 };
 use soroban_sdk::{contractevent, contractimpl, contracttype, Address, BytesN, Env, Symbol};
+
+/// shortcut: enough for testnet; a mainnet timelock should exceed `withdraw_delay` so the owner
+/// can exit before a change applies.
+const MIN_TIMELOCK: u64 = 300;
+
+pub(crate) fn valid(p: &Params) -> bool {
+    let bps = [
+        p.wallet_cap_bps,
+        p.util_cap_bps,
+        p.side_cap_bps,
+        p.asset_cap_bps,
+        p.mark_tol_bps,
+        p.close_tol_bps,
+        p.record_cap_bps,
+        p.share_pdx_bps,
+    ];
+    p.timelock >= MIN_TIMELOCK
+        && p.a_min > 0
+        && p.a_min <= p.a_max
+        && bps.iter().all(|b| i128::from(*b) <= BPS)
+}
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +35,7 @@ pub enum Change {
     Asset(Symbol, bool),
     Perpdex(Address, bool),
     Upgrade(BytesN<32>),
+    MinPremium(i128),
 }
 
 #[contracttype]
@@ -55,9 +77,18 @@ pub struct VolHashSet {
 #[contractimpl]
 impl ProtectionContract {
     // admin; eta = now + params.timelock
-    pub fn propose(env: Env, change: Change) -> u64 {
+    pub fn propose(env: Env, change: Change) -> Result<u64, Error> {
         let cfg: Config = config(&env);
         cfg.admin.require_auth();
+
+        let ok = match &change {
+            Change::Params(p) => valid(p),
+            Change::MinPremium(min) => *min >= 0,
+            _ => true,
+        };
+        if !ok {
+            return Err(Error::InvalidParams);
+        }
 
         let id = env.storage().instance().get(&Key::NextChange).unwrap_or(0);
         env.storage().instance().set(&Key::NextChange, &(id + 1));
@@ -69,7 +100,7 @@ impl ProtectionContract {
 
         ChangeProposed { id, eta }.publish(&env);
 
-        id
+        Ok(id)
     }
 
     // admin; NoChange / Timelocked
@@ -91,6 +122,7 @@ impl ProtectionContract {
         env.storage().persistent().remove(&Key::Change(id));
 
         match pending.change {
+            Change::MinPremium(min) => env.storage().instance().set(&Key::MinPremium, &min),
             Change::Params(params) => cfg.params = params,
             Change::Pricer(pricer) => cfg.pricer = pricer,
             Change::Oracle(address) => cfg.oracle = address,
@@ -112,6 +144,17 @@ impl ProtectionContract {
         ChangeExecuted { id }.publish(&env);
 
         Ok(())
+    }
+
+    /// Run once after an `Upgrade`. admin; NoChange when already at this version.
+    pub fn migrate(env: Env) -> Result<u32, Error> {
+        config(&env).admin.require_auth();
+        let s = env.storage().instance();
+        if s.get(&Key::Version).unwrap_or(0) >= VERSION {
+            return Err(Error::NoChange);
+        }
+        s.set(&Key::Version, &VERSION);
+        Ok(VERSION)
     }
 
     // admin; NoChange

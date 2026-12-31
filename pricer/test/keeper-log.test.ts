@@ -2,14 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { insertCall, insertRun, listCalls, listRuns, parseLimit } from "../src/keeper-log.ts";
+import { eventCursor, insertCall, insertRun, listCalls, listRuns, listSettledEvents, parseLimit, pruneRuns, saveSettledEvents, watchStore } from "../src/keeper-log.ts";
 import type { CallRow, RunRow } from "../src/keeper.ts";
 import { BadRequest } from "../src/service.ts";
 
-// The migration wrangler applies to D1, run on SQLite behind D1's prepare/bind/run/all surface.
 function d1() {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../migrations/0001_keeper_log.sql", import.meta.url), "utf8"));
+  for (const file of ["0001_keeper_log.sql", "0002_watch.sql"]) {
+    db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
+  }
   return {
     prepare(sql: string) {
       let params: (string | number | bigint | null)[] = [];
@@ -92,4 +93,35 @@ test("S-R10: a limit out of range or not an integer is rejected", () => {
 test("S-X3: a limit carrying SQL is rejected before any query runs", () => {
   assert.throws(() => parseLimit("1; DROP TABLE keeper_calls"), BadRequest);
   assert.throws(() => parseLimit("1 OR 1=1"), BadRequest);
+});
+
+test("the watch store keeps sync position, order of due work and failures", async () => {
+  const store = watchStore(d1());
+  assert.equal(await store.nextToSync(), 0);
+  await store.add(0, { id: 0, t_expire: 100, perpdex: "C", position_id: 9007199254740993n });
+  await store.add(1, null);
+  await store.add(2, { id: 2, t_expire: 50, perpdex: "C", position_id: 1n });
+  await store.add(3, { id: 3, t_expire: 900, perpdex: "C", position_id: 2n });
+  assert.equal(await store.nextToSync(), 4);
+  assert.deepEqual((await store.due(500, 10)).map((w) => w.id), [2, 0]);
+  assert.equal((await store.due(500, 10))[1].position_id, 9007199254740993n);
+  await store.failed(2);
+  assert.deepEqual((await store.due(500, 10)).map((w) => w.id), [0, 2]);
+  assert.deepEqual((await store.open(500, 10)).map((w) => w.id), [3]);
+  await store.done(0);
+  assert.deepEqual((await store.due(500, 10)).map((w) => w.id), [2]);
+});
+
+test("old run rows are pruned and settled events are cached once", async () => {
+  const db = d1();
+  await insertRun(db, { ...run, started_at: 0 });
+  await insertRun(db, { ...run, started_at: 40 * 86_400 });
+  await pruneRuns(db, 40 * 86_400);
+  assert.equal((await listRuns(db, 10)).length, 1);
+
+  const event = { protection_id: 7n, early: true, degraded: false, txHash: "a" };
+  await saveSettledEvents(db, [event], "1-1");
+  await saveSettledEvents(db, [event], "2-1");
+  assert.deepEqual(await listSettledEvents(db), [event]);
+  assert.equal(await eventCursor(db), "2-1");
 });

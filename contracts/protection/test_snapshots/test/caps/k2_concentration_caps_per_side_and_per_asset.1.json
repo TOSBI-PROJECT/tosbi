@@ -250,7 +250,7 @@
                         "symbol": "position_id"
                       },
                       "val": {
-                        "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                        "u64": "0"
                       }
                     },
                     {
@@ -304,7 +304,7 @@
                   ]
                 },
                 {
-                  "bytes": "5784a3a476fc11721570d19126ce63f7ab34639a287f1b3bf3c113dbf28217a8ec91af8659ed113d54d43fe2b4d7a77de24420b52afa66571712841a71e1860a"
+                  "bytes": "f85b443140a1919e394f4ce25d94fa4c2182ca1af6c79efce17f04eaeee5218ec86d1ad5a2f2d930f8c365e178d087804b00d467feb9f2b9b4d9be97aaa56005"
                 }
               ]
             }
@@ -517,7 +517,7 @@
                         "symbol": "position_id"
                       },
                       "val": {
-                        "bytes": "0000000000000000000000000000000000000000000000000000000000000002"
+                        "u64": "2"
                       }
                     },
                     {
@@ -571,7 +571,7 @@
                   ]
                 },
                 {
-                  "bytes": "095de0407819b70efd31713e64eac06edbee948b54d645ba7fa1cf367861434c0b9d649fc07e3e5faef3527e5b89f04a0c4d8a7d3fcd36d8e921d8c4620dd90e"
+                  "bytes": "178fa86f8125dc27770557c20a5d410012765417f32bbac912c772162ff308e1b41fe072ecfacff1f1935edc9a05ab2555679c8e6905431299e6fa93cb03150c"
                 }
               ]
             }
@@ -784,7 +784,7 @@
                         "symbol": "position_id"
                       },
                       "val": {
-                        "bytes": "0000000000000000000000000000000000000000000000000000000000000004"
+                        "u64": "4"
                       }
                     },
                     {
@@ -838,7 +838,7 @@
                   ]
                 },
                 {
-                  "bytes": "c60ecffb1561e7b75a58829e74d4407280ecbbd3ee138c3468f1471c4a72add48651e817944b8ba388e260defbe59eaf1eec6711124bb545a8de880e94db4602"
+                  "bytes": "0107067d668b6b0257229a40c032c708acd767f8dc817a2dd03405b034b986adb3e909d3d8f5f9c25262427720bdc5cd084b18e484544f14c48eecae0ca9ff04"
                 }
               ]
             }
@@ -918,7 +918,7 @@
               "seq_num": "0",
               "num_sub_entries": 0,
               "inflation_dest": null,
-              "flags": 0,
+              "flags": 2,
               "home_domain": "",
               "thresholds": "01010101",
               "signers": [],
@@ -1139,7 +1139,7 @@
                     "symbol": "Pos"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                    "u64": "0"
                   }
                 ]
               },
@@ -1243,7 +1243,7 @@
                     "symbol": "Pos"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000001"
+                    "u64": "1"
                   }
                 ]
               },
@@ -1347,111 +1347,7 @@
                     "symbol": "Pos"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000002"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "map": [
-                  {
-                    "key": {
-                      "symbol": "asset"
-                    },
-                    "val": {
-                      "symbol": "XLM"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "close_price"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
-                      "symbol": "close_ts"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
-                      "symbol": "direction"
-                    },
-                    "val": {
-                      "u32": 1
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "entry_price"
-                    },
-                    "val": {
-                      "i128": "2000000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "mark_price"
-                    },
-                    "val": {
-                      "i128": "2000000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "open_ts"
-                    },
-                    "val": {
-                      "u64": "1000000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "owner"
-                    },
-                    "val": {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "size"
-                    },
-                    "val": {
-                      "i128": "50000000000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "status"
-                    },
-                    "val": {
-                      "u32": 0
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 4095
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "Pos"
-                  },
-                  {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000003"
+                    "u64": "2"
                   }
                 ]
               },
@@ -1555,7 +1451,111 @@
                     "symbol": "Pos"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000004"
+                    "u64": "3"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "asset"
+                    },
+                    "val": {
+                      "symbol": "XLM"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "close_price"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "close_ts"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "direction"
+                    },
+                    "val": {
+                      "u32": 1
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "entry_price"
+                    },
+                    "val": {
+                      "i128": "2000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "mark_price"
+                    },
+                    "val": {
+                      "i128": "2000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "open_ts"
+                    },
+                    "val": {
+                      "u64": "1000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "owner"
+                    },
+                    "val": {
+                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "size"
+                    },
+                    "val": {
+                      "i128": "50000000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "status"
+                    },
+                    "val": {
+                      "u32": 0
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 4095
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "Pos"
+                  },
+                  {
+                    "u64": "4"
                   }
                 ]
               },
@@ -1710,7 +1710,7 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                    "u64": "0"
                   }
                 ]
               },
@@ -1740,7 +1740,7 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000002"
+                    "u64": "2"
                   }
                 ]
               },
@@ -1770,7 +1770,7 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000004"
+                    "u64": "4"
                   }
                 ]
               },
@@ -1962,7 +1962,7 @@
                       "symbol": "position_id"
                     },
                     "val": {
-                      "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                      "u64": "0"
                     }
                   },
                   {
@@ -2142,7 +2142,7 @@
                       "symbol": "position_id"
                     },
                     "val": {
-                      "bytes": "0000000000000000000000000000000000000000000000000000000000000002"
+                      "u64": "2"
                     }
                   },
                   {
@@ -2322,7 +2322,7 @@
                       "symbol": "position_id"
                     },
                     "val": {
-                      "bytes": "0000000000000000000000000000000000000000000000000000000000000004"
+                      "u64": "4"
                     }
                   },
                   {
@@ -2807,6 +2807,18 @@
                             }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Version"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u32": 1
                       }
                     }
                   ]

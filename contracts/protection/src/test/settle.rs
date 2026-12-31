@@ -1,4 +1,6 @@
 use super::*;
+use crate::oracle::{Asset as OracleAsset, PriceData};
+use soroban_sdk::{contract, contractimpl};
 
 impl T {
     /// Every record from 35 minutes before `end` through `end`: more than any settlement window.
@@ -315,7 +317,7 @@ fn st9_btc_scale_prices_pay_to_the_unit() {
 
 // S-E8: the window is complete except the record at expiry itself.
 #[test]
-fn st10_missing_expiry_record_waits_then_settles_degraded() {
+fn st10_missing_expiry_record_waits_one_period() {
     let t = setup();
     let (_, id) = bought(&t);
     let end = NOW + DAY;
@@ -325,22 +327,14 @@ fn st10_missing_expiry_record_waits_then_settles_degraded() {
     t.env.ledger().set_timestamp(end + 60);
     assert_eq!(t.c().try_settle(&id), Err(Ok(Error::OracleStale)));
 
-    t.env.ledger().set_timestamp(end + 7_200);
+    // Once that record's period is over, the rest of the window is enough.
+    t.env.ledger().set_timestamp(end + 300);
     assert_eq!(t.c().settle(&id), 150 * USDC);
-    let degraded = Settled {
-        id,
-        price: 1_700_000,
-        payout: 150 * USDC,
-        early: false,
-        degraded: true,
-    };
-    let events = t.env.events().all().filter_by_contract(&t.id);
-    assert_eq!(events.events().last(), Some(&degraded.to_xdr(&t.env, &t.id)));
 }
 
-// S-E9: $0.19 → $0.155 is an 18% fall, above the 15% record cap, so the later records are dropped.
+// S-E9: $0.19 → $0.155 is an 18% fall, above the record cap; most records agree, so it is real.
 #[test]
-fn st11_a_sustained_jump_above_the_cap_settles_on_pre_jump_records() {
+fn st11_a_sustained_jump_above_the_cap_is_honoured() {
     let t = setup();
     let (_, id) = bought(&t);
     let end = NOW + DAY;
@@ -351,6 +345,94 @@ fn st11_a_sustained_jump_above_the_cap_settles_on_pre_jump_records() {
     for k in 0..=2u64 {
         t.feed("XLM", end - k * 300, 1_550_000);
     }
-    // TWAP $0.19: 5,000 XLM × $0.01 = 50 USDC, not the 225 USDC the $0.155 records would pay.
-    assert_eq!(t.c().settle(&id), 50 * USDC);
+    // TWAP $0.155: 5,000 XLM × $0.045 = 225 USDC.
+    assert_eq!(t.c().settle(&id), 225 * USDC);
+}
+
+#[test]
+fn st12_degraded_price_does_not_depend_on_when_it_is_called() {
+    let t = setup();
+    let (_, id) = bought(&t);
+    let end = NOW + DAY;
+    // One record in the window is too few for a TWAP; the first one after expiry decides.
+    t.feed("XLM", end - 600, 1_600_000);
+    t.feed("XLM", end + 600, 1_700_000);
+    t.env.ledger().set_timestamp(end + 20_000);
+    t.feed("XLM", end + 20_000, 2_400_000);
+    assert_eq!(t.c().settle(&id), 150 * USDC);
+}
+
+#[test]
+fn st13_zero_prices_are_not_prices() {
+    let t = setup();
+    let (_, id) = bought(&t);
+    let end = NOW + DAY;
+    t.env.ledger().set_timestamp(end + 300);
+    t.feed_window("XLM", end, 0);
+    assert_eq!(t.c().try_settle(&id), Err(Ok(Error::OracleStale)));
+}
+
+#[test]
+fn st14_a_refused_payout_is_owed_and_frees_the_reserve() {
+    let t = setup();
+    let (trader, id) = bought(&t);
+    let asset = StellarAssetClient::new(&t.env, &t.token);
+    let before = t.token().balance(&trader);
+    asset.set_authorized(&trader, &false);
+    assert_eq!(t.settle_at(id, 1_700_000), 150 * USDC);
+    assert_eq!(t.c().state().reserved, 0);
+    assert_eq!(t.c().owed(&trader), 150 * USDC);
+    t.assert_invariant();
+    assert!(t.c().try_claim(&trader).is_err());
+    asset.set_authorized(&trader, &true);
+    assert_eq!(t.c().claim(&trader), 150 * USDC);
+    assert_eq!(t.token().balance(&trader) - before, 150 * USDC);
+    assert_eq!(t.c().try_claim(&trader), Err(Ok(Error::NotFound)));
+}
+
+#[test]
+fn st15_zero_and_negative_oracle_prices_never_set_the_payout() {
+    let t = setup();
+    let (_, id) = bought(&t);
+    let expiry = t.c().protection(&id).unwrap().t_expire;
+    t.env.ledger().set_timestamp(expiry);
+    t.feed_window("XLM", expiry, 1_800_000);
+    t.feed("XLM", expiry - 300, 0);
+    t.feed("XLM", expiry - 600, -XLM);
+    assert_eq!(t.c().settle(&id), 100 * USDC);
+}
+
+/// An oracle whose answers carry a timestamp other than the one asked for.
+#[contract]
+struct LateOracle;
+
+#[contractimpl]
+impl LateOracle {
+    pub fn decimals(_env: Env) -> u32 {
+        14
+    }
+    pub fn resolution(_env: Env) -> u32 {
+        300
+    }
+    pub fn price(_env: Env, _asset: OracleAsset, timestamp: u64) -> Option<PriceData> {
+        Some(PriceData {
+            price: 1_000_000 * PX,
+            timestamp: timestamp - 300,
+        })
+    }
+    pub fn lastprice(_env: Env, _asset: OracleAsset) -> Option<PriceData> {
+        None
+    }
+}
+
+#[test]
+fn h1_a_record_with_the_wrong_timestamp_is_not_a_price() {
+    let t = setup();
+    let (_, id) = bought(&t);
+    let expiry = t.c().protection(&id).unwrap().t_expire;
+    t.env.ledger().set_timestamp(expiry + 7_200);
+    t.env.register_at(&t.oracle, LateOracle, ());
+    // Setup has used up the test budget; the call itself costs under 1M instructions.
+    t.env.cost_estimate().budget().reset_unlimited();
+    assert_eq!(t.c().try_settle(&id), Err(Ok(Error::OracleStale)));
 }

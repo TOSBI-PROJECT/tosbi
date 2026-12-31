@@ -252,7 +252,7 @@
                         "symbol": "position_id"
                       },
                       "val": {
-                        "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                        "u64": "0"
                       }
                     },
                     {
@@ -306,7 +306,7 @@
                   ]
                 },
                 {
-                  "bytes": "ac95b5f08e96f4b416cba4f13a954cca5a8c22ca6fbaef3eb219b736c7ece7dfc17633a73b837396fac3be1f740fe073f4eae98974cc44ed9d580fb23cdd3205"
+                  "bytes": "2ea2abed26a47dfce690187be82005b0a5aadb5122dc3412e47bf976f651333ea6c3b0ba0eabbc664affa99b8e359291caf96a5137112b8eb3aa5ca01deeb104"
                 }
               ]
             }
@@ -377,7 +377,7 @@
               "seq_num": "0",
               "num_sub_entries": 0,
               "inflation_dest": null,
-              "flags": 0,
+              "flags": 2,
               "home_domain": "",
               "thresholds": "01010101",
               "signers": [],
@@ -598,7 +598,7 @@
                     "symbol": "Pos"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                    "u64": "0"
                   }
                 ]
               },
@@ -753,7 +753,7 @@
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                   },
                   {
-                    "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                    "u64": "0"
                   }
                 ]
               },
@@ -891,7 +891,7 @@
                       "symbol": "position_id"
                     },
                     "val": {
-                      "bytes": "0000000000000000000000000000000000000000000000000000000000000000"
+                      "u64": "0"
                     }
                   },
                   {
@@ -1340,6 +1340,18 @@
                             }
                           }
                         ]
+                      }
+                    },
+                    {
+                      "key": {
+                        "vec": [
+                          {
+                            "symbol": "Version"
+                          }
+                        ]
+                      },
+                      "val": {
+                        "u32": 1
                       }
                     }
                   ]

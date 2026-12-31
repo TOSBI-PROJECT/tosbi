@@ -80,7 +80,7 @@ const buckets = Object.fromEntries(
 
 const table = {
   asset: asset,
-  source: `Binance ${SYMBOL} closes: 30d of 5m for buckets <= 12h, 90d of 1h for >= 1d`,
+  source: `Coinbase ${SYMBOL} closes: 30d of 5m for buckets <= 12h, 90d of 1h for >= 1d`,
   generated_at: new Date().toISOString(),
   r_ref: R_REF,
   floor: FLOOR,

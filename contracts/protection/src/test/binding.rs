@@ -10,7 +10,7 @@ pub(super) fn funded() -> (T, Address) {
 }
 
 /// Buys 1,000 USDC of cover on a fresh XLM long position; returns (position, protection id).
-pub(super) fn covered(t: &T, trader: &Address) -> (BytesN<32>, u64) {
+pub(super) fn covered(t: &T, trader: &Address) -> (u64, u64) {
     let pos = t.open(trader, "XLM", Direction::Long, SIZE);
     let q = t.quote_on(trader, pos.clone(), 1_000 * USDC, 250 * USDC, 26 * USDC);
     (pos, t.buy(&q).unwrap())
@@ -20,7 +20,7 @@ pub(super) fn covered(t: &T, trader: &Address) -> (BytesN<32>, u64) {
 fn b1_mint_requires_the_traders_matching_open_position() {
     let (t, trader) = funded();
     let other = t.trader(0);
-    let buy_on = |pos: BytesN<32>| t.buy(&t.quote_on(&trader, pos, 1_000 * USDC, 250 * USDC, USDC));
+    let buy_on = |pos: u64| t.buy(&t.quote_on(&trader, pos, 1_000 * USDC, 250 * USDC, USDC));
     assert_eq!(
         buy_on(t.open(&other, "XLM", Direction::Long, SIZE)),
         Err(Error::PositionOwnerMismatch)
@@ -40,10 +40,7 @@ fn b1_mint_requires_the_traders_matching_open_position() {
     let closed = t.open(&trader, "XLM", Direction::Long, SIZE);
     t.dex().close(&closed, &None);
     assert_eq!(buy_on(closed), Err(Error::PositionNotOpen));
-    assert_eq!(
-        buy_on(BytesN::from_array(&t.env, &[9u8; 32])),
-        Err(Error::PositionUnavailable)
-    );
+    assert_eq!(buy_on(9_999), Err(Error::PositionUnavailable));
     assert_eq!(t.c().state(), state(10_000, 0, 0, 0));
     buy_on(t.open(&trader, "XLM", Direction::Long, SIZE)).unwrap();
 }

@@ -325,7 +325,7 @@ perpdex-adapter-*     one per PerpDEX: reads Position Contract, normalizes field
 3. Pricer signs payload:
 ```
 Quote {
-  perpdex: Address, position_id: BytesN<32>, trader: Address,
+  perpdex: Address, position_id: u64, trader: Address,
   asset: Symbol, direction: u32,
   A: i128, Q: i128, P_start: i128, P_end: i128,
   D: u64, MaxPayout: i128, premium: i128, fee: i128,
@@ -344,7 +344,7 @@ struct Protection {
     id: u64,
     trader: Address,
     perpdex: Address,
-    position_id: BytesN<32>,
+    position_id: u64,
     asset: Symbol,
     direction: Direction,        // Long | Short
     q: i128,                     // units, 7 decimals
@@ -375,7 +375,7 @@ Off-chain service that: (a) calls `settle(id)` at `t_expire` within one oracle r
 
 ### 7.6 Required PerpDEX Position Contract interface
 ```rust
-fn get_position(position_id: BytesN<32>) -> Position {
+fn get_position(position_id: u64) -> Position {
     owner: Address, asset: Symbol, direction: Direction,
     size: i128, entry_price: i128, mark_price: i128,
     status: PositionStatus,          // Open | Closed | Liquidated

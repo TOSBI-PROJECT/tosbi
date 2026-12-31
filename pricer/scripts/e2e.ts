@@ -17,11 +17,16 @@ const kv = {
     store.set(key, value);
   }
 }
+// The committed tables age past the pricer's limit, so date them as of this run.
+const tables = ["XLM", "BTC", "ETH"].map((a) => {
+  const t = JSON.parse(readFileSync(new URL(`../vol-tables/${a}.json`, import.meta.url), "utf8"));
+  return [a, { ...t, generated_at: new Date().toISOString() }];
+});
+store.set("vol-tables", JSON.stringify(Object.fromEntries(tables)));
 const sqlite = new DatabaseSync(":memory:");
-sqlite.exec(readFileSync(
-  new URL("../migrations/0001_keeper_log.sql", import.meta.url),
-  "utf8"
-));
+for (const file of ["0001_keeper_log.sql", "0002_watch.sql"]) {
+  sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
+}
 
 const db: DB = {
   prepare(sql: string) {
@@ -47,13 +52,15 @@ const env = {
   KV: kv,
   DB: db
 } as unknown as Env
+// Requests go through the demo environment, which reaches the pricer over a service binding.
+const demoEnv = { ...env, PRICER: { fetch: (req: Request) => worker.fetch(req, env) } } as unknown as Env;
 const friendbot = env.RPC_URL.includes("localhost") ? "http://localhost:8000/friendbot" : "https://friendbot.stellar.org";
 const U = 10_000_000;
 type Body = any;
 
 async function call(path: string, body?: object): Promise<{ status: number; body: Body }> {
   const init = body ? { method: "POST", body: JSON.stringify(body) } : undefined;
-  const res = await worker.fetch(new Request(`http://demo${path}`, init), env);
+  const res = await worker.fetch(new Request(`http://demo${path}`, init), demoEnv);
   return { status: res.status, body: await res.json() };
 }
 
@@ -83,28 +90,29 @@ assert.equal(s0.wallet.balance, null);
 await signSubmit(trader, (await call("/api/tx", { action: "trust", source: me })).body.tx);
 const fauceted = await call("/api/faucet", { addr: me });
 assert.equal(fauceted.body.status, "SUCCESS");
-assert.equal((await state(me)).wallet.balance, String(1_000 * U));
+assert.equal((await state(me)).wallet.balance, String(5_000 * U));
 assert.equal((await call("/api/faucet", { addr: me })).status, 400);
-ok("trustline + faucet 1,000 tUSDC, second faucet refused");
+ok("trustline + faucet 5,000 tUSDC, second faucet refused");
 
-async function openPosition(asset: "XLM" | "BTC" | "ETH", direction: "long" | "short", notional: string): Promise<string> {
+async function openPosition(asset: "XLM" | "BTC" | "ETH", direction: "long" | "short", collateral: string, leverage: number): Promise<string> {
   const response = await call("/api/tx", {
     action: "open",
     source: me,
     asset,
     direction,
-    notional
+    collateral,
+    leverage
   });
   assert.ok(response.body.tx, JSON.stringify(response.body));
   const submitted = await signSubmit(trader, response.body.tx);
   const positionId = String(submitted.result);
-  assert.match(positionId, /^[0-9a-f]{64}$/, "Mock PerpDex must return a 32-byte hex position ID");
+  assert.match(positionId, /^\d{1,19}$/, "Mock PerpDex must return a u64 position ID");
   return positionId;
 }
-const pos0 = await openPosition("XLM", "long", "1000");
-const pos1 = await openPosition("XLM", "long", "2000");
-const pos2 = await openPosition("XLM", "long", "60000");
-const pos3 = await openPosition("XLM", "short", "300");
+const pos0 = await openPosition("XLM", "long", "100", 10);
+const pos1 = await openPosition("XLM", "long", "200", 10);
+const pos2 = await openPosition("XLM", "long", "3000", 20);
+const pos3 = await openPosition("XLM", "short", "30", 10);
 ok("opened 4 positions: LONG 1000/2000/60000, SHORT 300");
 
 const configState = await state(me);
@@ -115,6 +123,12 @@ if (minPositionAge > 0) {
   await new Promise<void>((resolve) => setTimeout(resolve, minPositionAge * 1000));
 }
 ok(`position age requirement satisfied (${minPositionAge}s)`);
+
+// Quotes are refused until the depth and shock watch has run once.
+const watch: Promise<unknown>[] = [];
+await worker.scheduled({ cron: "*/5 * * * *" } as ScheduledController, env,
+  { waitUntil: (p: Promise<unknown>) => void watch.push(p) } as unknown as ExecutionContext);
+await Promise.all(watch);
 
 const beforeBuy = await state(me);
 const t0 = Date.now();
