@@ -81,7 +81,10 @@ export async function runKeeper(d: KeeperDeps, limits: KeeperLimits = NO_LIMITS)
                 : null);
         } catch (error) {
             fail(cursor, error);
-            break;  // retried next run; skipping it would lose it
+            // The contract traps on an entry it cannot decode (stored with an older layout). Nobody
+            // can settle it, so move past it; anything else is retried next run.
+            if (!messageOf(error).includes("Error(WasmVm, InvalidAction)")) break;
+            await d.store.add(cursor, null);
         }
         cursor++;
     }

@@ -267,3 +267,18 @@ test("open positions are polled in rotation", async () => {
   await runKeeper(h.d, limits());
   assert.ok(polled.includes(10) && polled.includes(11));
 });
+
+test("an entry the contract can no longer decode is skipped; any other read error is retried", async () => {
+  const h = harness([prot(), prot({ t_expire: 1_000n }), prot({ t_expire: 1_000n })]);
+  const protection = h.d.protection;
+  let down = true;
+  h.d.protection = async (id) => {
+    if (id === 0) throw new Error("HostError: Error(WasmVm, InvalidAction)");
+    if (id === 2 && down) throw new Error("fetch failed");
+    return protection(id);
+  };
+  await runKeeper(h.d);
+  down = false;
+  await runKeeper(h.d);
+  assert.deepEqual(h.calls, ["settle 1", "settle 2"]);
+});
