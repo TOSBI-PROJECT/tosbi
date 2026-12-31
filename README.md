@@ -37,7 +37,7 @@ The testnet Vault enforces capital reservation and per-wallet
 protection limits. Protection settlement uses Reflector Oracle
 prices and position states from the PerpDEX.
 
-The vault above runs wasm `353c773075f47a9490fe0c1df07aab4d0aa4bef2a2adfd65998ad58f9be54f61`, built before the PR 4 review fixes (kept at `contracts/protection/fixtures/v0.wasm` for the upgrade test). Upgrading it: `stellar contract upload`, propose `{"Upgrade":"<hash>"}` with both admin signers, wait the timelock, execute, then call `migrate`.
+The vault above runs wasm `12dc8bbb30fe9d5ebc349cd35ba9ac1b95cc805f09dc97af6891545b0ad9b4ec` (upgraded and migrated on 2026-12-31). `contracts/protection/fixtures/v0.wasm` is the previous build, kept for the upgrade test. Some of the earliest protections on this vault were stored with an older layout and can no longer be read; the keeper skips them. To upgrade: `stellar contract upload`, propose `{"Upgrade":"<hash>"}` with both admin signers, wait the timelock, execute, then call `migrate`.
 
 ## Run
 
